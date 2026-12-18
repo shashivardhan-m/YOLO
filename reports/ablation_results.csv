@@ -1,0 +1,6 @@
+configuration,conf_threshold,tracking_enabled,temporal_filter_enabled,total_detections,unique_track_ids,alert_flicker_count,alert_stability,mean_inference_ms
+yolov8n_conf_0.25_no_filter,0.25,False,False,8,0,3,0.9318,31.22
+yolov8n_conf_0.35_no_filter,0.35,False,False,4,0,1,0.9773,29.16
+yolov8n_conf_0.45_no_filter,0.45,False,False,3,0,1,0.9773,27.34
+yolov8n_conf_0.35_bytetrack_only,0.35,True,False,4,1,1,0.9773,28.08
+yolov8n_conf_0.35_bytetrack_temporal,0.35,True,True,4,1,1,0.9773,30.89

@@ -1,0 +1,5 @@
+key,experiment,model,device,imgsz,conf_threshold,frames_evaluated,total_detections,motorcycle_detections,unique_track_ids,mean_confidence,inference_fps,end_to_end_fps,mean_inference_ms,alert_flicker_count,alert_stability
+exp_a,"Exp A: Legacy Baseline (no motorcycle, no filter)",yolov8n.pt,cpu,640,0.25,45,8,0,0,0.3807,37.41,36.95,26.73,3,0.9318
+exp_b,Exp B: Corrected YOLOv8n (conf=0.35),yolov8n.pt,cpu,640,0.35,45,4,0,0,0.4599,36.18,35.75,27.64,1,0.9773
+exp_c,Exp C: YOLOv8n + ByteTrack + Signal + Filter,yolov8n.pt,cpu,640,0.35,45,4,0,1,0.4599,35.04,34.47,28.54,1,0.9773
+exp_e,Exp E: + Monocular Depth & Uncertainty,yolov8n.pt,cpu,640,0.35,45,4,0,1,0.4599,34.84,3.17,28.7,1,0.9773

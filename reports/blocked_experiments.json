@@ -1,0 +1,20 @@
+{
+  "blocked_items": [
+    {
+      "item": "BDD100K / KITTI / COCO val2017 mAP50, mAP50-95, IDF1, MOTA, HOTA",
+      "status": "BLOCKED",
+      "reason": "External ground-truth annotated datasets are not present in local workspace.",
+      "how_to_run": "Download COCO/KITTI/BDD100K locally and pass via autonav.evaluation.datasets loaders."
+    },
+    {
+      "item": "Experiment D (Cityscapes SegFormer pretrained weights)",
+      "status": "BLOCKED",
+      "reason": "HuggingFace download blocked by environment httpx2 Brotli decompression issue; local weights not cached."
+    },
+    {
+      "item": "Experiment E (Depth Anything V2 / MiDaS monocular depth)",
+      "status": "EXECUTED",
+      "reason": "Executed locally."
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-"""Centralized, environment-driven configuration for AutoNav AI."""
+"""Centralized, environment- and YAML-driven configuration for AutoNav AI."""
 
 from __future__ import annotations
 
@@ -10,7 +10,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import yaml  # type: ignore[import-untyped]
 from dotenv import load_dotenv
+
+from autonav.utils.validators import validate_finite_float, validate_int_bounds
 
 logger = logging.getLogger(__name__)
 
@@ -56,11 +59,7 @@ def _parse_int(
     if value is None or not value.strip():
         return default
     parsed = int(value)
-    if parsed < min_value:
-        raise ValueError(f"Expected integer >= {min_value}, got {parsed}")
-    if max_value is not None and parsed > max_value:
-        raise ValueError(f"Expected integer <= {max_value}, got {parsed}")
-    return parsed
+    return validate_int_bounds("config_int", parsed, min_value=min_value, max_value=max_value)
 
 
 def _parse_float(
@@ -76,13 +75,13 @@ def _parse_float(
     parsed = float(value)
     if not math.isfinite(parsed):
         raise ValueError(f"Expected finite float, got {parsed!r}")
-    if exclusive_min and parsed <= min_value:
-        raise ValueError(f"Expected float > {min_value}, got {parsed}")
-    if not exclusive_min and parsed < min_value:
-        raise ValueError(f"Expected float >= {min_value}, got {parsed}")
-    if max_value is not None and parsed > max_value:
-        raise ValueError(f"Expected float <= {max_value}, got {parsed}")
-    return parsed
+    return validate_finite_float(
+        "config_float",
+        parsed,
+        min_value=min_value,
+        max_value=max_value,
+        exclusive_min=exclusive_min,
+    )
 
 
 def _parse_csv(value: str | None, default: tuple[str, ...]) -> tuple[str, ...]:
@@ -92,38 +91,6 @@ def _parse_csv(value: str | None, default: tuple[str, ...]) -> tuple[str, ...]:
     if not items:
         raise ValueError("Configured class list cannot be empty.")
     return items
-
-
-def _validate_finite_float(
-    name: str,
-    value: float,
-    *,
-    min_value: float = 0.0,
-    max_value: float | None = None,
-    exclusive_min: bool = False,
-) -> None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"{name} must be numeric, got {type(value).__name__}")
-    val = float(value)
-    if not math.isfinite(val):
-        raise ValueError(f"{name} must be finite, got {value!r}")
-    if exclusive_min and val <= min_value:
-        raise ValueError(f"{name} must be > {min_value}, got {value}")
-    if not exclusive_min and val < min_value:
-        raise ValueError(f"{name} must be >= {min_value}, got {value}")
-    if max_value is not None and val > max_value:
-        raise ValueError(f"{name} must be <= {max_value}, got {value}")
-
-
-def _validate_int(
-    name: str, value: int, *, min_value: int = 0, max_value: int | None = None
-) -> None:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"{name} must be an integer, got {type(value).__name__}")
-    if value < min_value:
-        raise ValueError(f"{name} must be >= {min_value}, got {value}")
-    if max_value is not None and value > max_value:
-        raise ValueError(f"{name} must be <= {max_value}, got {value}")
 
 
 @dataclass(frozen=True)
@@ -138,12 +105,31 @@ class AppConfig:
     log_level: str
 
     model_path: Path
+    model_variant: str
+    expected_model_sha256: str | None
     allowed_classes: tuple[str, ...]
     hazard_classes: tuple[str, ...]
     confidence_threshold: float
     iou_threshold: float
     inference_imgsz: int
     device: str
+
+    # Phase 3 perception feature flags & optimization parameters
+    enable_tracking: bool
+    enable_segmentation: bool
+    enable_depth: bool
+    enable_traffic_signal: bool
+    enable_temporal_filter: bool
+    enable_onnx: bool
+    enable_fp16: bool
+    frame_skip: int
+    depth_interval: int
+    segmentation_interval: int
+    tracker_high_thresh: float
+    tracker_low_thresh: float
+    tracker_match_thresh: float
+    tracker_max_age: int
+    tracker_min_hits: int
 
     upload_folder: Path
     allowed_extensions: frozenset[str]
@@ -185,59 +171,129 @@ class AppConfig:
                 f"session_cookie_samesite must be Lax, Strict, or None; got {self.session_cookie_samesite!r}"
             )
 
-        _validate_int("port", self.port, min_value=1, max_value=65535)
-        _validate_finite_float(
+        validate_int_bounds("port", self.port, min_value=1, max_value=65535)
+        validate_finite_float(
             "confidence_threshold",
             self.confidence_threshold,
             min_value=0.0,
             max_value=1.0,
             exclusive_min=True,
         )
-        _validate_finite_float(
+        validate_finite_float(
             "iou_threshold",
             self.iou_threshold,
             min_value=0.0,
             max_value=1.0,
             exclusive_min=True,
         )
-        _validate_int("inference_imgsz", self.inference_imgsz, min_value=32, max_value=4096)
-        _validate_int("max_upload_bytes", self.max_upload_bytes, min_value=1)
-        _validate_finite_float(
+        validate_int_bounds("inference_imgsz", self.inference_imgsz, min_value=32, max_value=4096)
+        validate_int_bounds("frame_skip", self.frame_skip, min_value=0, max_value=30)
+        validate_int_bounds("depth_interval", self.depth_interval, min_value=1, max_value=60)
+        validate_int_bounds(
+            "segmentation_interval", self.segmentation_interval, min_value=1, max_value=60
+        )
+        validate_finite_float(
+            "tracker_high_thresh",
+            self.tracker_high_thresh,
+            min_value=0.0,
+            max_value=1.0,
+            exclusive_min=True,
+        )
+        validate_finite_float(
+            "tracker_low_thresh",
+            self.tracker_low_thresh,
+            min_value=0.0,
+            max_value=1.0,
+        )
+        validate_finite_float(
+            "tracker_match_thresh",
+            self.tracker_match_thresh,
+            min_value=0.0,
+            max_value=1.0,
+            exclusive_min=True,
+        )
+        validate_int_bounds("tracker_max_age", self.tracker_max_age, min_value=1, max_value=300)
+        validate_int_bounds("tracker_min_hits", self.tracker_min_hits, min_value=1, max_value=30)
+
+        validate_int_bounds("max_upload_bytes", self.max_upload_bytes, min_value=1)
+        validate_finite_float(
             "max_video_duration_sec", self.max_video_duration_sec, min_value=0.0, exclusive_min=True
         )
-        _validate_int("max_video_width", self.max_video_width, min_value=16)
-        _validate_int("max_video_height", self.max_video_height, min_value=16)
-        _validate_finite_float("upload_ttl_seconds", self.upload_ttl_seconds, min_value=1.0)
-        _validate_finite_float(
+        validate_int_bounds("max_video_width", self.max_video_width, min_value=16)
+        validate_int_bounds("max_video_height", self.max_video_height, min_value=16)
+        validate_finite_float("upload_ttl_seconds", self.upload_ttl_seconds, min_value=1.0)
+        validate_finite_float(
             "upload_cleanup_interval_sec", self.upload_cleanup_interval_sec, min_value=0.5
         )
-        _validate_int("camera_index", self.camera_index, min_value=0)
-        _validate_int("frame_queue_size", self.frame_queue_size, min_value=1, max_value=128)
-        _validate_int("event_queue_size", self.event_queue_size, min_value=1, max_value=1024)
-        _validate_int("jpeg_quality", self.jpeg_quality, min_value=10, max_value=100)
-        _validate_finite_float(
+        validate_int_bounds("camera_index", self.camera_index, min_value=0)
+        validate_int_bounds("frame_queue_size", self.frame_queue_size, min_value=1, max_value=128)
+        validate_int_bounds("event_queue_size", self.event_queue_size, min_value=1, max_value=1024)
+        validate_int_bounds("jpeg_quality", self.jpeg_quality, min_value=10, max_value=100)
+        validate_finite_float(
             "stream_idle_timeout_sec", self.stream_idle_timeout_sec, min_value=1.0
         )
-        _validate_finite_float("target_playback_fps", self.target_playback_fps, min_value=0.0)
-        _validate_int("max_concurrent_sessions", self.max_concurrent_sessions, min_value=1)
-        _validate_int("session_lifetime_sec", self.session_lifetime_sec, min_value=60)
-        _validate_finite_float(
+        validate_finite_float("target_playback_fps", self.target_playback_fps, min_value=0.0)
+        validate_int_bounds("max_concurrent_sessions", self.max_concurrent_sessions, min_value=1)
+        validate_int_bounds("session_lifetime_sec", self.session_lifetime_sec, min_value=60)
+        validate_finite_float(
             "rate_limit_window_sec", self.rate_limit_window_sec, min_value=1.0
         )
-        _validate_int("rate_limit_upload_max", self.rate_limit_upload_max, min_value=1)
-        _validate_int("rate_limit_stream_max", self.rate_limit_stream_max, min_value=1)
-        _validate_int("rate_limit_max_keys", self.rate_limit_max_keys, min_value=10)
+        validate_int_bounds("rate_limit_upload_max", self.rate_limit_upload_max, min_value=1)
+        validate_int_bounds("rate_limit_stream_max", self.rate_limit_stream_max, min_value=1)
+        validate_int_bounds("rate_limit_max_keys", self.rate_limit_max_keys, min_value=10)
+
+    @classmethod
+    def from_yaml(
+        cls, yaml_path: Path | str, overrides: dict[str, Any] | None = None
+    ) -> AppConfig:
+        """Load YAML defaults then merge environment variables and explicit overrides."""
+        raw = yaml.safe_load(Path(yaml_path).read_text(encoding="utf-8")) or {}
+        merged: dict[str, Any] = {}
+        app_sec = raw.get("app", {})
+        model_sec = raw.get("model", {})
+        feat_sec = raw.get("features", {})
+
+        for key in ("host", "port", "log_level"):
+            if key in app_sec:
+                merged[key] = app_sec[key]
+        if "path" in model_sec:
+            merged["model_path"] = Path(model_sec["path"])
+        for key in (
+            "model_variant",
+            "confidence_threshold",
+            "iou_threshold",
+            "inference_imgsz",
+            "device",
+        ):
+            if key in model_sec:
+                merged[key] = model_sec[key]
+        if "variant" in model_sec:
+            merged["model_variant"] = model_sec["variant"]
+        if "use_onnx" in model_sec:
+            merged["enable_onnx"] = bool(model_sec["use_onnx"])
+        if "use_fp16" in model_sec:
+            merged["enable_fp16"] = bool(model_sec["use_fp16"])
+
+        for key in (
+            "enable_tracking",
+            "enable_segmentation",
+            "enable_depth",
+            "enable_traffic_signal",
+            "enable_temporal_filter",
+            "frame_skip",
+            "depth_interval",
+            "segmentation_interval",
+        ):
+            if key in feat_sec:
+                merged[key] = feat_sec[key]
+
+        if overrides:
+            merged.update(overrides)
+        return cls.from_env(overrides=merged)
 
     @classmethod
     def from_env(cls, overrides: dict[str, Any] | None = None) -> AppConfig:
-        """Build configuration from environment variables and optional overrides.
-
-        Args:
-            overrides: Optional dictionary of explicit field overrides (useful for tests).
-
-        Returns:
-            Validated AppConfig instance.
-        """
+        """Build configuration from environment variables and optional overrides."""
         load_dotenv(override=False)
 
         testing = _parse_bool(os.getenv("AUTONAV_TESTING"), False)
@@ -264,6 +320,8 @@ class AppConfig:
             "port": _parse_int(os.getenv("AUTONAV_PORT"), 5000, min_value=1, max_value=65535),
             "log_level": os.getenv("AUTONAV_LOG_LEVEL", "INFO"),
             "model_path": Path(os.getenv("AUTONAV_MODEL_PATH", "yolov8n.pt")),
+            "model_variant": os.getenv("AUTONAV_MODEL_VARIANT", "yolov8n").strip() or "yolov8n",
+            "expected_model_sha256": os.getenv("AUTONAV_MODEL_SHA256") or None,
             "allowed_classes": _parse_csv(
                 os.getenv("AUTONAV_ALLOWED_CLASSES"), DEFAULT_ALLOWED_CLASSES
             ),
@@ -288,6 +346,47 @@ class AppConfig:
                 os.getenv("AUTONAV_IMGSZ"), 640, min_value=32, max_value=4096
             ),
             "device": os.getenv("AUTONAV_DEVICE", "auto").strip() or "auto",
+            "enable_tracking": _parse_bool(os.getenv("AUTONAV_ENABLE_TRACKING"), False),
+            "enable_segmentation": _parse_bool(os.getenv("AUTONAV_ENABLE_SEGMENTATION"), False),
+            "enable_depth": _parse_bool(os.getenv("AUTONAV_ENABLE_DEPTH"), False),
+            "enable_traffic_signal": _parse_bool(
+                os.getenv("AUTONAV_ENABLE_TRAFFIC_SIGNAL"), False
+            ),
+            "enable_temporal_filter": _parse_bool(
+                os.getenv("AUTONAV_ENABLE_TEMPORAL_FILTER"), True
+            ),
+            "enable_onnx": _parse_bool(os.getenv("AUTONAV_ENABLE_ONNX"), False),
+            "enable_fp16": _parse_bool(os.getenv("AUTONAV_ENABLE_FP16"), False),
+            "frame_skip": _parse_int(os.getenv("AUTONAV_FRAME_SKIP"), 0, min_value=0, max_value=30),
+            "depth_interval": _parse_int(
+                os.getenv("AUTONAV_DEPTH_INTERVAL"), 3, min_value=1, max_value=60
+            ),
+            "segmentation_interval": _parse_int(
+                os.getenv("AUTONAV_SEGMENTATION_INTERVAL"), 2, min_value=1, max_value=60
+            ),
+            "tracker_high_thresh": _parse_float(
+                os.getenv("AUTONAV_TRACKER_HIGH_THRESH"),
+                0.45,
+                min_value=0.0,
+                max_value=1.0,
+                exclusive_min=True,
+            ),
+            "tracker_low_thresh": _parse_float(
+                os.getenv("AUTONAV_TRACKER_LOW_THRESH"), 0.15, min_value=0.0, max_value=1.0
+            ),
+            "tracker_match_thresh": _parse_float(
+                os.getenv("AUTONAV_TRACKER_MATCH_THRESH"),
+                0.3,
+                min_value=0.0,
+                max_value=1.0,
+                exclusive_min=True,
+            ),
+            "tracker_max_age": _parse_int(
+                os.getenv("AUTONAV_TRACKER_MAX_AGE"), 20, min_value=1, max_value=300
+            ),
+            "tracker_min_hits": _parse_int(
+                os.getenv("AUTONAV_TRACKER_MIN_HITS"), 2, min_value=1, max_value=30
+            ),
             "upload_folder": Path(os.getenv("AUTONAV_UPLOAD_FOLDER", "uploads")),
             "allowed_extensions": DEFAULT_ALLOWED_EXTENSIONS,
             "max_upload_bytes": int(max_upload_mb * 1024 * 1024),

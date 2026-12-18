@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from autonav.advisory.risk_assessment import ObjectRiskCue, assess_object_cues
+from autonav.advisory.uncertainty import UncertaintyReport, compute_scene_uncertainty
 from autonav.config import DEFAULT_HAZARD_CLASSES
-from autonav.detector import Detection
+from autonav.perception.detector import Detection
 
 SIMULATION_NOTICE = (
     "Simulation-only observational advisory; not for real-world vehicle control."
@@ -41,10 +43,12 @@ class AdvisoryAssessment:
     frame_id: int
     timestamp: float
     simulation_notice: str = SIMULATION_NOTICE
+    uncertainty: UncertaintyReport | None = None
+    object_cues: list[ObjectRiskCue] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize advisory assessment to a JSON-compatible dictionary."""
-        return {
+        payload: dict[str, Any] = {
             "state": self.state.value,
             "summary": self.summary,
             "detected_classes": self.detected_classes,
@@ -55,6 +59,11 @@ class AdvisoryAssessment:
             "timestamp": self.timestamp,
             "simulation_notice": self.simulation_notice,
         }
+        if self.uncertainty is not None:
+            payload["uncertainty"] = self.uncertainty.to_dict()
+        if self.object_cues:
+            payload["object_cues"] = [c.to_dict() for c in self.object_cues[:5]]
+        return payload
 
 
 def evaluate_advisory(
@@ -66,27 +75,25 @@ def evaluate_advisory(
     camera_available: bool = True,
     inference_error: str | None = None,
     frame_quality_ok: bool = True,
+    segmentation_available: bool | None = None,
+    depth_available: bool | None = None,
 ) -> AdvisoryAssessment:
-    """Evaluate observational advisory state from frame detections.
+    """Evaluate observational advisory state from frame detections and perception cues.
 
     Safety invariants:
     1. Missing detections never assert that the road is clear or safe.
     2. Traffic signal detections never suppress pedestrian or other hazard alerts.
     3. Outputs remain strictly observational and simulation-only.
-
-    Args:
-        detections: Validated detections from the current frame, or None if unavailable.
-        frame_id: Frame sequence number for correlation with the video stream.
-        timestamp: UTC epoch timestamp for the observation.
-        hazard_classes: Class labels treated as potential road hazards.
-        camera_available: Whether the video/camera source is readable.
-        inference_error: Non-empty error message if inference failed on this frame.
-        frame_quality_ok: False if frame data could not be reliably evaluated.
-
-    Returns:
-        AdvisoryAssessment with observational state and non-actuating description.
     """
     ts = time.time() if timestamp is None else float(timestamp)
+    uncertainty = compute_scene_uncertainty(
+        detections,
+        camera_available=camera_available,
+        inference_error=inference_error,
+        frame_quality_ok=frame_quality_ok,
+        segmentation_available=segmentation_available,
+        depth_available=depth_available,
+    )
 
     if not camera_available:
         return AdvisoryAssessment(
@@ -98,6 +105,7 @@ def evaluate_advisory(
             traffic_signal_present=False,
             frame_id=frame_id,
             timestamp=ts,
+            uncertainty=uncertainty,
         )
 
     if inference_error:
@@ -110,6 +118,7 @@ def evaluate_advisory(
             traffic_signal_present=False,
             frame_id=frame_id,
             timestamp=ts,
+            uncertainty=uncertainty,
         )
 
     if detections is None or not frame_quality_ok:
@@ -122,6 +131,7 @@ def evaluate_advisory(
             traffic_signal_present=False,
             frame_id=frame_id,
             timestamp=ts,
+            uncertainty=uncertainty,
         )
 
     if len(detections) == 0:
@@ -137,19 +147,31 @@ def evaluate_advisory(
             traffic_signal_present=False,
             frame_id=frame_id,
             timestamp=ts,
+            uncertainty=uncertainty,
         )
 
+    cues = assess_object_cues(detections)
     unique_labels = sorted({det.label for det in detections})
     hazard_set = set(hazard_classes)
     hazard_present = sorted({det.label for det in detections if det.label in hazard_set})
     traffic_signal_present = any(det.label == "traffic light" for det in detections)
+    signal_states = sorted(
+        {
+            det.signal_state
+            for det in detections
+            if det.label == "traffic light" and det.signal_state
+        }
+    )
 
     if hazard_present:
         hazard_list = ", ".join(hazard_present)
         if traffic_signal_present:
+            sig_note = (
+                f" ({'/'.join(signal_states)})" if signal_states else ""
+            )
             summary = (
                 f"Potential road hazard observed ({hazard_list}) alongside "
-                f"traffic signal observation; {len(detections)} object(s) in frame."
+                f"traffic signal observation{sig_note}; {len(detections)} object(s) in frame."
             )
         elif len(detections) > 1:
             summary = (
@@ -168,6 +190,8 @@ def evaluate_advisory(
             traffic_signal_present=traffic_signal_present,
             frame_id=frame_id,
             timestamp=ts,
+            uncertainty=uncertainty,
+            object_cues=cues,
         )
 
     if len(detections) > 1:
@@ -183,6 +207,8 @@ def evaluate_advisory(
             traffic_signal_present=traffic_signal_present,
             frame_id=frame_id,
             timestamp=ts,
+            uncertainty=uncertainty,
+            object_cues=cues,
         )
 
     return AdvisoryAssessment(
@@ -194,4 +220,6 @@ def evaluate_advisory(
         traffic_signal_present=traffic_signal_present,
         frame_id=frame_id,
         timestamp=ts,
+        uncertainty=uncertainty,
+        object_cues=cues,
     )

@@ -1,0 +1,26 @@
+# AutoNav AI default configuration preset.
+
+app:
+  host: "127.0.0.1"
+  port: 5000
+  log_level: "INFO"
+
+model:
+  path: "yolov8n.pt"
+  variant: "yolov8n"
+  confidence_threshold: 0.35
+  iou_threshold: 0.45
+  inference_imgsz: 640
+  device: "auto"
+  use_onnx: false
+  use_fp16: false
+
+features:
+  enable_tracking: false
+  enable_segmentation: false
+  enable_depth: false
+  enable_traffic_signal: false
+  enable_temporal_filter: true
+  frame_skip: 0
+  depth_interval: 3
+  segmentation_interval: 2

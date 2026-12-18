@@ -1,0 +1,9 @@
+condition,source_type,frames,total_detections,detection_retention_ratio,mean_confidence,mean_inference_ms,observed_state
+clean_original,real_video_frame,15,4,1.0,0.4599,28.62,
+synthetic_night_low_light,synthetic_perturbation,15,0,0.0,0.0,27.02,
+synthetic_fog_haze,synthetic_perturbation,15,0,0.0,0.0,26.88,
+synthetic_rain_streaks,synthetic_perturbation,15,3,0.75,0.4643,27.42,
+synthetic_motion_blur,synthetic_perturbation,15,4,1.0,0.3717,28.28,
+synthetic_partial_occlusion,synthetic_perturbation,15,0,0.0,0.0,27.47,
+camera_interruption_check,system_fault_injection,1,0,0.0,0.0,0.0,CAMERA_UNAVAILABLE
+corrupted_input_check,system_fault_injection,1,0,0.0,0.0,0.0,INFERENCE_ERROR

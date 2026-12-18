@@ -1,143 +1,37 @@
-"""Thread-safe, session-isolated producer-consumer video streaming engine."""
+"""Isolated video inference and streaming session for a single client."""
 
 from __future__ import annotations
 
-import json
 import logging
 import threading
 import time
 import uuid
-from collections import deque
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
-from pathlib import Path
-from queue import Empty, Full, Queue
+from queue import Empty, Queue
 from typing import Any
 
 import cv2
 import numpy as np
 
-from autonav.advisory import AdvisoryState, evaluate_advisory
+from autonav.advisory.evaluator import AdvisoryState, evaluate_advisory
 from autonav.config import AppConfig
-from autonav.detector import InferenceError, ModelLoadError, ObjectDetector
+from autonav.perception.depth_estimator import BaseDepthEstimator
+from autonav.perception.detector import (
+    BaseObjectDetector,
+    InferenceError,
+    ModelLoadError,
+)
+from autonav.perception.segmentation import BaseRoadSegmenter
+from autonav.perception.traffic_signal import TrafficSignalClassifier
+from autonav.streaming.events import (
+    EncodedFramePacket,
+    StreamEvent,
+    SubscriberChannel,
+    _put_drop_oldest,
+)
+from autonav.streaming.producer import FramePerceptionPipeline
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class EncodedFramePacket:
-    """A single JPEG-encoded frame ready for MJPEG delivery."""
-
-    stream_id: str
-    frame_id: int
-    timestamp: float
-    jpeg_bytes: bytes
-
-
-@dataclass(frozen=True)
-class StreamEvent:
-    """Synchronized SSE payload tied to a specific stream and frame."""
-
-    event_type: str  # observation | status | error | end
-    stream_id: str
-    frame_id: int
-    timestamp: float
-    labels: list[str]
-    detections: list[dict[str, Any]]
-    advisory: dict[str, Any]
-    message: str = ""
-    end_of_stream: bool = False
-
-    def to_json(self) -> str:
-        """Serialize event to JSON for SSE transmission."""
-        return json.dumps(
-            {
-                "event_type": self.event_type,
-                "stream_id": self.stream_id,
-                "frame_id": self.frame_id,
-                "timestamp": self.timestamp,
-                "labels": self.labels,
-                "detections": self.detections,
-                "advisory": self.advisory,
-                "message": self.message,
-                "end_of_stream": self.end_of_stream,
-            }
-        )
-
-
-def _put_drop_oldest(q: Queue[Any], item: Any) -> bool:
-    """Insert into a bounded queue, dropping the oldest entry if full."""
-    dropped = False
-    while True:
-        try:
-            q.put_nowait(item)
-            return dropped
-        except Full:
-            dropped = True
-            try:
-                q.get_nowait()
-            except Empty:
-                return dropped
-
-
-class SubscriberChannel:
-    """Bounded per-subscriber event buffer that preserves terminal events even at size=1."""
-
-    def __init__(self, maxsize: int) -> None:
-        self.maxsize = max(1, int(maxsize))
-        self._cond = threading.Condition()
-        self._buffer: deque[StreamEvent] = deque(maxlen=self.maxsize)
-        self._terminal_event: StreamEvent | None = None
-        self._terminal_delivered = False
-        self._closed = False
-
-    def push(self, event: StreamEvent) -> bool:
-        """Enqueue event with drop-oldest overflow; returns True if an old event dropped."""
-        with self._cond:
-            dropped = len(self._buffer) >= self.maxsize
-            if event.end_of_stream:
-                self._terminal_event = event
-                self._terminal_delivered = False
-            self._buffer.append(event)
-            self._cond.notify_all()
-            return dropped
-
-    def close(self, terminal_event: StreamEvent | None = None) -> None:
-        """Mark channel closed without displacing queued terminal events."""
-        with self._cond:
-            if terminal_event is not None and self._terminal_event is None:
-                self._terminal_event = terminal_event
-            self._closed = True
-            self._cond.notify_all()
-
-    def get(self, timeout: float = 0.5) -> StreamEvent | None:
-        """Compatibility wrapper returning next StreamEvent or None when closed."""
-        event, is_closed = self.pop(timeout=timeout)
-        if event is not None:
-            return event
-        if is_closed:
-            return None
-        raise Empty
-
-    def pop(self, timeout: float = 0.5) -> tuple[StreamEvent | None, bool]:
-        """Retrieve next event or (None, is_closed) on timeout/EOF."""
-        with self._cond:
-            if not self._buffer and not self._closed:
-                self._cond.wait(timeout=timeout)
-
-            if self._buffer:
-                ev = self._buffer.popleft()
-                if ev.end_of_stream:
-                    self._terminal_delivered = True
-                return ev, False
-
-            if self._closed:
-                if self._terminal_event is not None and not self._terminal_delivered:
-                    self._terminal_delivered = True
-                    return self._terminal_event, False
-                return None, True
-
-            return None, False
 
 
 class StreamSession:
@@ -150,10 +44,15 @@ class StreamSession:
         owner_session_id: str,
         source: str | int,
         is_live: bool,
-        detector: ObjectDetector,
+        detector: BaseObjectDetector,
         config: AppConfig,
         capture_factory: Callable[[str | int], Any] = cv2.VideoCapture,
         jpeg_encoder: Callable[[str, np.ndarray, list[int]], tuple[bool, Any]] = cv2.imencode,
+        segmenter: BaseRoadSegmenter | None = None,
+        depth_estimator: BaseDepthEstimator | None = None,
+        signal_classifier: TrafficSignalClassifier | None = None,
+        show_segmentation_overlay: bool = True,
+        show_depth_inset: bool = False,
     ) -> None:
         self.stream_id = stream_id
         self.owner_session_id = owner_session_id
@@ -164,10 +63,21 @@ class StreamSession:
         self._capture_factory = capture_factory
         self._jpeg_encoder = jpeg_encoder
 
+        self.pipeline = FramePerceptionPipeline(
+            config,
+            detector,
+            segmenter=segmenter,
+            depth_estimator=depth_estimator,
+            signal_classifier=signal_classifier,
+            show_segmentation_overlay=show_segmentation_overlay,
+            show_depth_inset=show_depth_inset,
+        )
+
         self.created_at = time.time()
         self.last_activity_at = time.monotonic()
 
         self.cancel_event = threading.Event()
+        self.pause_event = threading.Event()
         self.ended_event = threading.Event()
         self._ready_event = threading.Event()
         self._lock = threading.RLock()
@@ -183,6 +93,7 @@ class StreamSession:
         self._active_mjpeg_clients = 0
         self._frame_drops = 0
         self._event_drops = 0
+        self._history: list[dict[str, Any]] = []
 
     @property
     def status(self) -> str:
@@ -201,6 +112,40 @@ class StreamSession:
         """Return total dropped SSE events caused by slow subscribers."""
         with self._lock:
             return self._event_drops
+
+    def pause(self) -> None:
+        """Pause frame reading/inference without releasing capture."""
+        self.pause_event.set()
+        with self._lock:
+            if self._status == "running":
+                self._status = "paused"
+
+    def resume(self) -> None:
+        """Resume paused video stream."""
+        self.pause_event.clear()
+        with self._lock:
+            if self._status == "paused":
+                self._status = "running"
+
+    def history_snapshot(self) -> list[dict[str, Any]]:
+        """Return recorded per-frame analysis summaries for export."""
+        with self._lock:
+            return list(self._history)
+
+    def telemetry_snapshot(self) -> dict[str, Any]:
+        """Return live queue, drop, and pipeline latency metrics."""
+        with self._lock:
+            return {
+                "stream_id": self.stream_id,
+                "status": self._status,
+                "is_live": self.is_live,
+                "frame_queue_depth": self._frame_queue.qsize(),
+                "frame_queue_max": self.config.frame_queue_size,
+                "frame_drops": self._frame_drops,
+                "event_drops": self._event_drops,
+                "subscribers": len(self._subscribers),
+                "pipeline": self.pipeline.metrics_summary(),
+            }
 
     def start(self, startup_timeout_sec: float = 5.0) -> tuple[bool, str | None]:
         """Start the dedicated producer worker thread and wait for source validation."""
@@ -231,8 +176,9 @@ class StreamSession:
                 and self.cancel_event.is_set()
             ):
                 return
+            self.pause_event.clear()
             self.cancel_event.set()
-            if self._status in {"initializing", "running"}:
+            if self._status in {"initializing", "running", "paused"}:
                 self._status = "stopped"
 
         self._publish_event(
@@ -380,6 +326,11 @@ class StreamSession:
             )
 
             while not self.cancel_event.is_set():
+                if self.pause_event.is_set():
+                    self.cancel_event.wait(timeout=0.05)
+                    self.last_activity_at = time.monotonic()
+                    continue
+
                 loop_start = time.monotonic()
 
                 if (
@@ -409,11 +360,15 @@ class StreamSession:
                         )
                     elif (
                         expected_frames >= 10
-                        and frame_id < expected_frames - max(3, int(expected_frames * 0.1))
+                        and frame_id
+                        < expected_frames - max(3, int(expected_frames * 0.1))
                     ):
                         self._emit_terminal_error(
                             frame_id=frame_id,
-                            message="Video decoding terminated prematurely (corrupted or truncated file).",
+                            message=(
+                                "Video decoding terminated prematurely "
+                                "(corrupted or truncated file)."
+                            ),
                             camera_available=True,
                             inference_error="Premature video decode failure.",
                         )
@@ -437,6 +392,7 @@ class StreamSession:
                                 advisory=advisory.to_dict(),
                                 message="Video playback completed.",
                                 end_of_stream=True,
+                                metrics=self.pipeline.metrics_summary(),
                             )
                         )
                     break
@@ -445,25 +401,28 @@ class StreamSession:
                 now_ts = time.time()
 
                 try:
-                    inference = self.detector.detect(
+                    processed = self.pipeline.process_frame(
                         frame, frame_id=frame_id, timestamp=now_ts
                     )
-                    advisory = evaluate_advisory(
-                        inference.detections,
-                        frame_id=frame_id,
-                        timestamp=now_ts,
-                        hazard_classes=self.config.hazard_classes,
-                        camera_available=True,
-                    )
-                    output_frame = (
-                        inference.annotated_frame
-                        if inference.annotated_frame is not None
-                        else frame
-                    )
-                    detections_payload = [d.to_dict() for d in inference.detections]
-                    labels_payload = sorted({d.label for d in inference.detections})
+                    advisory_dict = processed.advisory.to_dict()
+                    output_frame = processed.annotated_frame
+                    detections_payload = [d.to_dict() for d in processed.detections]
+                    labels_payload = sorted({d.label for d in processed.detections})
                     event_type = "observation"
                     event_msg = ""
+                    metrics_payload = self.pipeline.metrics_summary()
+                    with self._lock:
+                        if len(self._history) < 2000:
+                            self._history.append(
+                                {
+                                    "frame_id": frame_id,
+                                    "timestamp": now_ts,
+                                    "state": processed.advisory.state.value,
+                                    "labels": labels_payload,
+                                    "object_count": len(processed.detections),
+                                    "inference_time_ms": processed.inference_time_ms,
+                                }
+                            )
                 except (InferenceError, ModelLoadError) as exc:
                     logger.error(
                         "Inference error on stream=%s frame=%d: %s",
@@ -471,18 +430,19 @@ class StreamSession:
                         frame_id,
                         exc,
                     )
-                    advisory = evaluate_advisory(
+                    advisory_dict = evaluate_advisory(
                         None,
                         frame_id=frame_id,
                         timestamp=now_ts,
                         camera_available=True,
                         inference_error="Frame inference failed.",
-                    )
+                    ).to_dict()
                     output_frame = frame
                     detections_payload = []
                     labels_payload = []
                     event_type = "error"
                     event_msg = "Frame inference failed."
+                    metrics_payload = None
 
                 jpeg_bytes = self._encode_frame(output_frame)
                 if jpeg_bytes is None:
@@ -501,7 +461,7 @@ class StreamSession:
                             timestamp=now_ts,
                             labels=labels_payload,
                             detections=detections_payload,
-                            advisory=advisory.to_dict(),
+                            advisory=advisory_dict,
                             message="Frame JPEG encoding failed.",
                             end_of_stream=False,
                         )
@@ -536,9 +496,10 @@ class StreamSession:
                         timestamp=now_ts,
                         labels=labels_payload,
                         detections=detections_payload,
-                        advisory=advisory.to_dict(),
+                        advisory=advisory_dict,
                         message=event_msg,
                         end_of_stream=False,
+                        metrics=metrics_payload,
                     )
                 )
 
@@ -548,7 +509,7 @@ class StreamSession:
                     if remaining > 0:
                         self.cancel_event.wait(timeout=remaining)
 
-        except Exception as exc:  # pragma: no cover - defensive guard
+        except Exception as exc:  # pragma: no cover
             logger.exception(
                 "Unhandled exception in producer thread for stream=%s: %s",
                 self.stream_id,
@@ -642,180 +603,3 @@ class StreamSession:
                     break
         finally:
             self.unsubscribe_events(sub_id)
-
-
-class StreamSessionManager:
-    """Thread-safe registry managing isolated stream sessions with atomic capacity reservations."""
-
-    def __init__(
-        self,
-        config: AppConfig,
-        detector: ObjectDetector,
-        *,
-        capture_factory: Callable[[str | int], Any] = cv2.VideoCapture,
-        jpeg_encoder: Callable[[str, np.ndarray, list[int]], tuple[bool, Any]] = cv2.imencode,
-    ) -> None:
-        self.config = config
-        self.detector = detector
-        self._capture_factory = capture_factory
-        self._jpeg_encoder = jpeg_encoder
-        self._lock = threading.RLock()
-        self._sessions: dict[str, StreamSession] = {}
-        self._owner_active: dict[str, str] = {}
-        self._owner_locks: dict[str, threading.Lock] = {}
-        self._reservations: set[str] = set()
-
-    def _get_owner_lock(self, owner_session_id: str) -> threading.Lock:
-        with self._lock:
-            lock = self._owner_locks.get(owner_session_id)
-            if lock is None:
-                lock = threading.Lock()
-                self._owner_locks[owner_session_id] = lock
-            return lock
-
-    def start_session(
-        self,
-        *,
-        owner_session_id: str,
-        source: str | int,
-        is_live: bool,
-        startup_timeout_sec: float = 5.0,
-    ) -> tuple[StreamSession | None, str | None]:
-        """Atomically reserve capacity, serialize per-owner startup, and launch stream."""
-        owner_lock = self._get_owner_lock(owner_session_id)
-        with owner_lock:
-            reservation_id = uuid.uuid4().hex
-            previous_session: StreamSession | None = None
-
-            with self._lock:
-                self._prune_finished_locked()
-
-                prev_id = self._owner_active.pop(owner_session_id, None)
-                if prev_id:
-                    previous_session = self._sessions.get(prev_id)
-
-                active_count = sum(
-                    1
-                    for sess in self._sessions.values()
-                    if not sess.ended_event.is_set()
-                    and sess is not previous_session
-                )
-                if (
-                    active_count + len(self._reservations)
-                    >= self.config.max_concurrent_sessions
-                ):
-                    return (
-                        None,
-                        "Maximum concurrent stream limit reached; try again shortly.",
-                    )
-
-                self._reservations.add(reservation_id)
-
-            try:
-                if previous_session is not None:
-                    previous_session.stop(reason="Replaced by new stream start request.")
-                    previous_session.join(timeout=2.0)
-
-                stream_id = uuid.uuid4().hex
-                session_obj = StreamSession(
-                    stream_id=stream_id,
-                    owner_session_id=owner_session_id,
-                    source=source,
-                    is_live=is_live,
-                    detector=self.detector,
-                    config=self.config,
-                    capture_factory=self._capture_factory,
-                    jpeg_encoder=self._jpeg_encoder,
-                )
-
-                with self._lock:
-                    self._sessions[stream_id] = session_obj
-                    self._owner_active[owner_session_id] = stream_id
-                    self._reservations.discard(reservation_id)
-
-                ok, err = session_obj.start(startup_timeout_sec=startup_timeout_sec)
-                if not ok:
-                    session_obj.join(timeout=1.0)
-                    with self._lock:
-                        if self._owner_active.get(owner_session_id) == stream_id:
-                            self._owner_active.pop(owner_session_id, None)
-                        self._sessions.pop(stream_id, None)
-                    return None, err
-
-                return session_obj, None
-            finally:
-                with self._lock:
-                    self._reservations.discard(reservation_id)
-
-    def get_authorized_session(
-        self, owner_session_id: str, stream_id: str | None = None
-    ) -> StreamSession | None:
-        """Retrieve a stream session owned by owner_session_id."""
-        with self._lock:
-            target_id = stream_id or self._owner_active.get(owner_session_id)
-            if not target_id:
-                return None
-            sess = self._sessions.get(target_id)
-            if sess is None or sess.owner_session_id != owner_session_id:
-                return None
-            return sess
-
-    def stop_session(
-        self, owner_session_id: str, stream_id: str | None = None
-    ) -> bool:
-        """Stop only the stream belonging to owner_session_id."""
-        with self._lock:
-            target_id = stream_id or self._owner_active.get(owner_session_id)
-            if not target_id:
-                return False
-            sess = self._sessions.get(target_id)
-            if sess is None or sess.owner_session_id != owner_session_id:
-                return False
-            if self._owner_active.get(owner_session_id) == target_id:
-                self._owner_active.pop(owner_session_id, None)
-
-        sess.stop(reason="Stream stopped by user.")
-        sess.join(timeout=2.0)
-        return True
-
-    def stop_all(self) -> None:
-        """Stop and join all active stream sessions (for graceful app shutdown)."""
-        with self._lock:
-            sessions = list(self._sessions.values())
-            self._owner_active.clear()
-        for sess in sessions:
-            sess.stop(reason="Server shutting down.")
-        for sess in sessions:
-            sess.join(timeout=2.0)
-
-    def active_session_count(self) -> int:
-        """Return count of currently non-ended sessions."""
-        with self._lock:
-            return sum(
-                1 for sess in self._sessions.values() if not sess.ended_event.is_set()
-            )
-
-    def active_source_paths(self) -> set[Path]:
-        """Return resolved Paths for video files currently in use by active sessions."""
-        with self._lock:
-            paths: set[Path] = set()
-            for sess in self._sessions.values():
-                if (
-                    not sess.ended_event.is_set()
-                    and not sess.is_live
-                    and isinstance(sess.source, str)
-                ):
-                    paths.add(Path(sess.source).resolve())
-            return paths
-
-    def _prune_finished_locked(self) -> None:
-        now = time.time()
-        stale_ids = [
-            sid
-            for sid, sess in self._sessions.items()
-            if sess.ended_event.is_set() and (now - sess.created_at) > 300.0
-        ]
-        for sid in stale_ids:
-            sess = self._sessions.pop(sid, None)
-            if sess and self._owner_active.get(sess.owner_session_id) == sid:
-                self._owner_active.pop(sess.owner_session_id, None)

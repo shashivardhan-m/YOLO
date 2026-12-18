@@ -1,0 +1,5 @@
+key,experiment,device,inference_fps,end_to_end_fps,mean_inference_ms,p50_inference_ms,p95_inference_ms,p99_inference_ms,model_load_time_ms,cpu_percent,ram_mb,gpu_memory_mb
+exp_a,"Exp A: Legacy Baseline (no motorcycle, no filter)",cpu,37.41,36.95,26.73,26.74,28.02,30.14,11.57,0.0,801.359375,0.0
+exp_b,Exp B: Corrected YOLOv8n (conf=0.35),cpu,36.18,35.75,27.64,26.79,32.87,37.4,12.21,0.0,758.0625,0.0
+exp_c,Exp C: YOLOv8n + ByteTrack + Signal + Filter,cpu,35.04,34.47,28.54,27.85,31.37,56.41,11.33,0.0,799.078125,0.0
+exp_e,Exp E: + Monocular Depth & Uncertainty,cpu,34.84,3.17,28.7,28.47,33.25,38.0,13.53,0.0,768.828125,0.0
