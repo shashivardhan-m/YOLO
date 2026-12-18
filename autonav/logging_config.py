@@ -22,9 +22,9 @@ def configure_logging(level: str = "INFO") -> None:
     root_logger.setLevel(numeric_level)
 
     if not root_logger.handlers:
-        handler = logging.StreamHandler(sys.stdout)
-        handler.setFormatter(formatter)
-        root_logger.addHandler(handler)
+        stream_handler = logging.StreamHandler(sys.stdout)
+        stream_handler.setFormatter(formatter)
+        root_logger.addHandler(stream_handler)
     else:
-        for handler in root_logger.handlers:
-            handler.setFormatter(formatter)
+        for existing_handler in root_logger.handlers:
+            existing_handler.setFormatter(formatter)

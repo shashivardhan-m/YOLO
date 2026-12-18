@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import logging
+from datetime import timedelta
 from typing import Any
 
 import cv2
@@ -34,6 +35,7 @@ from autonav.security import (
     get_client_identifier,
     get_or_create_client_session_id,
     get_or_create_csrf_token,
+    is_local_request,
     safe_error_payload,
     validate_csrf_token,
 )
@@ -93,8 +95,13 @@ def create_app(
     flask_app.secret_key = app_config.secret_key
     flask_app.config["TESTING"] = app_config.testing
     flask_app.config["MAX_CONTENT_LENGTH"] = app_config.max_upload_bytes
+    flask_app.config["SESSION_COOKIE_NAME"] = "autonav_session"
     flask_app.config["SESSION_COOKIE_HTTPONLY"] = True
-    flask_app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+    flask_app.config["SESSION_COOKIE_SAMESITE"] = app_config.session_cookie_samesite
+    flask_app.config["SESSION_COOKIE_SECURE"] = app_config.session_cookie_secure
+    flask_app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(
+        seconds=app_config.session_lifetime_sec
+    )
 
     if detector is None:
         detector = ObjectDetector(
@@ -106,12 +113,12 @@ def create_app(
             device=app_config.device,
         )
 
-    model_error: str | None = None
+    model_error_code: str | None = None
     if load_model_on_startup and not detector.is_loaded:
         try:
             detector.load()
         except (ModelLoadError, ClassConfigurationError) as exc:
-            model_error = str(exc)
+            model_error_code = type(exc).__name__
             logger.error("Model failed to load during startup: %s", exc)
 
     upload_manager = UploadManager(app_config, capture_factory=capture_factory)
@@ -121,9 +128,14 @@ def create_app(
         capture_factory=capture_factory,
         jpeg_encoder=jpeg_encoder,
     )
-    rate_limiter = RateLimiter()
+    upload_manager.set_active_paths_provider(stream_manager.active_source_paths)
+    if not app_config.testing:
+        upload_manager.start_periodic_cleanup()
+
+    rate_limiter = RateLimiter(max_keys=app_config.rate_limit_max_keys)
 
     def _shutdown() -> None:
+        upload_manager.stop_periodic_cleanup()
         stream_manager.stop_all()
 
     if not app_config.testing:
@@ -135,7 +147,7 @@ def create_app(
         "upload_manager": upload_manager,
         "stream_manager": stream_manager,
         "rate_limiter": rate_limiter,
-        "model_error": model_error,
+        "model_error": model_error_code,
         "shutdown": _shutdown,
     }
 
@@ -166,7 +178,9 @@ def create_app(
                         ),
                         403,
                     )
-                flash("Your session expired or the security token was invalid. Please try again.")
+                flash(
+                    "Your session expired or the security token was invalid. Please try again."
+                )
                 return redirect(request.url), 403
         return None
 
@@ -181,7 +195,6 @@ def create_app(
 
     @flask_app.route("/health")
     def health() -> tuple[Response, int]:
-        state = flask_app.extensions["autonav"]
         loaded = detector.is_loaded
         status_code = 200 if loaded else 503
         return (
@@ -189,7 +202,7 @@ def create_app(
                 {
                     "ok": loaded,
                     "model_loaded": loaded,
-                    "model_error": state.get("model_error"),
+                    "model_status": "loaded" if loaded else "unavailable",
                     "device": detector.device,
                     "active_sessions": stream_manager.active_session_count(),
                     "simulation_only": True,
@@ -222,11 +235,18 @@ def create_app(
             file_storage = request.files.get("video_file")
             try:
                 record = upload_manager.save_upload(file_storage, client_id)
-            except UploadSizeError as exc:
-                flash(str(exc))
+            except UploadSizeError:
+                flash(
+                    f"Uploaded file exceeds maximum allowed size of "
+                    f"{app_config.max_upload_bytes // (1024 * 1024)} MB."
+                )
                 return render_template("upload_navigation.html"), 413
             except (MediaValidationError, PathTraversalError) as exc:
                 flash(str(exc))
+                return render_template("upload_navigation.html"), 400
+            except Exception as exc:
+                logger.exception("Unexpected upload processing error: %s", exc)
+                flash("Unable to process the uploaded video file.")
                 return render_template("upload_navigation.html"), 400
 
             return redirect(
@@ -326,6 +346,16 @@ def create_app(
                     ),
                     403,
                 )
+            if not app_config.allow_remote_camera and not is_local_request(request):
+                return (
+                    jsonify(
+                        safe_error_payload(
+                            "Live camera streaming is restricted to local requests.",
+                            "REMOTE_CAMERA_FORBIDDEN",
+                        )
+                    ),
+                    403,
+                )
             source_arg = app_config.camera_index
             is_live = True
         else:
@@ -373,7 +403,10 @@ def create_app(
 
         client_id = get_or_create_client_session_id()
         stopped = stream_manager.stop_session(
-            client_id, stream_id=stream_id if isinstance(stream_id, str) and stream_id else None
+            client_id,
+            stream_id=stream_id
+            if isinstance(stream_id, str) and stream_id
+            else None,
         )
         return jsonify({"ok": True, "stopped": stopped}), 200
 

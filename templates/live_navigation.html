@@ -162,6 +162,8 @@
 <script>
 let eventSource = null;
 let activeStreamId = null;
+let activeStartController = null;
+let streamGeneration = 0;
 let isStarting = false;
 let isRunning = false;
 
@@ -207,10 +209,35 @@ function closeEventStream() {
     }
 }
 
+async function stopRemoteStream(streamId) {
+    try {
+        const body = new URLSearchParams();
+        if (streamId) {
+            body.set("stream_id", streamId);
+        }
+        return await fetch("/stop_stream", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-CSRF-Token": getCsrfToken()
+            },
+            body: body.toString()
+        });
+    } catch (_err) {
+        return null;
+    }
+}
+
 async function start() {
     if (isStarting || isRunning) {
         return;
     }
+
+    const myGeneration = ++streamGeneration;
+    if (activeStartController) {
+        activeStartController.abort();
+    }
+    activeStartController = new AbortController();
 
     updateControls(false, true);
     resetObservationDisplay();
@@ -229,7 +256,8 @@ async function start() {
                 "Content-Type": "application/x-www-form-urlencoded",
                 "X-CSRF-Token": getCsrfToken()
             },
-            body: body.toString()
+            body: body.toString(),
+            signal: activeStartController.signal
         });
 
         let data = {};
@@ -237,6 +265,14 @@ async function start() {
             data = await response.json();
         } catch (_err) {
             data = {};
+        }
+
+        // If Stop or another navigation invalidated this pending request, clean up server stream
+        if (myGeneration !== streamGeneration) {
+            if (response.ok && data.stream_id) {
+                await stopRemoteStream(data.stream_id);
+            }
+            return;
         }
 
         if (!response.ok || !data.ok || !data.stream_id) {
@@ -252,18 +288,32 @@ async function start() {
 
         const encodedId = encodeURIComponent(activeStreamId);
         videoFeed.src = `/video_feed?stream_id=${encodedId}`;
-        connectEventsStream(encodedId);
-    } catch (_err) {
+        connectEventsStream(encodedId, myGeneration);
+    } catch (err) {
+        if (err && err.name === "AbortError") {
+            return;
+        }
+        if (myGeneration !== streamGeneration) {
+            return;
+        }
         setStatus("Network error while starting stream.", "error");
         updateControls(false, false);
+    } finally {
+        if (myGeneration === streamGeneration) {
+            activeStartController = null;
+        }
     }
 }
 
-function connectEventsStream(encodedStreamId) {
+function connectEventsStream(encodedStreamId, expectedGeneration) {
     closeEventStream();
     eventSource = new EventSource(`/events_stream?stream_id=${encodedStreamId}`);
 
     function handlePayload(rawData) {
+        if (expectedGeneration !== streamGeneration) {
+            return;
+        }
+
         let payload;
         try {
             payload = JSON.parse(rawData);
@@ -303,14 +353,14 @@ function connectEventsStream(encodedStreamId) {
     eventSource.addEventListener("observation", (e) => handlePayload(e.data));
     eventSource.addEventListener("status", (e) => handlePayload(e.data));
     eventSource.addEventListener("error", (e) => {
-        if (e && e.data) {
+        if (expectedGeneration === streamGeneration && e && e.data) {
             handlePayload(e.data);
         }
     });
     eventSource.addEventListener("end", (e) => handlePayload(e.data));
 
     eventSource.onerror = () => {
-        if (!isRunning) {
+        if (!isRunning || expectedGeneration !== streamGeneration) {
             closeEventStream();
         }
     };
@@ -327,35 +377,35 @@ function finalizeLocalStream(clearDisplay = true) {
 }
 
 async function stop() {
+    streamGeneration += 1;
+    if (activeStartController) {
+        activeStartController.abort();
+        activeStartController = null;
+    }
+
     const streamToStop = activeStreamId;
     finalizeLocalStream(true);
     setStatus("Stopping stream...");
 
-    try {
-        const body = new URLSearchParams();
-        if (streamToStop) {
-            body.set("stream_id", streamToStop);
-        }
-        const response = await fetch("/stop_stream", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/x-www-form-urlencoded",
-                "X-CSRF-Token": getCsrfToken()
-            },
-            body: body.toString()
-        });
-        if (!response.ok) {
-            setStatus(`Stream stop returned HTTP ${response.status}.`, "error");
-            return;
-        }
-        setStatus("Stream stopped.");
-    } catch (_err) {
+    const response = await stopRemoteStream(streamToStop);
+    if (!response) {
         setStatus("Failed to reach server while stopping stream.", "error");
+        return;
     }
+    if (!response.ok) {
+        setStatus(`Stream stop returned HTTP ${response.status}.`, "error");
+        return;
+    }
+    setStatus("Stream stopped.");
 }
 
 function stopOnLeave() {
-    if (!isRunning && !activeStreamId) {
+    streamGeneration += 1;
+    if (activeStartController) {
+        activeStartController.abort();
+        activeStartController = null;
+    }
+    if (!isRunning && !isStarting && !activeStreamId) {
         return;
     }
     const streamToStop = activeStreamId;

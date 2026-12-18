@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -211,6 +212,7 @@ class ObjectDetector:
         self._model: Any = None
         self._model_names: dict[int, str] = {}
         self._allowed_set = set(self.allowed_classes)
+        self._predict_lock = threading.Lock()
 
     @property
     def is_loaded(self) -> bool:
@@ -275,23 +277,26 @@ class ObjectDetector:
         )
 
     def _run_model(self, frame: np.ndarray) -> Any:
-        if hasattr(self._model, "predict"):
-            return self._model.predict(
-                source=frame,
+        # Ultralytics YOLO instances share internal predictor state across calls;
+        # serialize model execution to guarantee thread-safe concurrent inference.
+        with self._predict_lock:
+            if hasattr(self._model, "predict"):
+                return self._model.predict(
+                    source=frame,
+                    imgsz=self.imgsz,
+                    conf=self.confidence_threshold,
+                    iou=self.iou_threshold,
+                    device=self.device,
+                    verbose=False,
+                )
+            return self._model(
+                frame,
                 imgsz=self.imgsz,
                 conf=self.confidence_threshold,
                 iou=self.iou_threshold,
                 device=self.device,
                 verbose=False,
             )
-        return self._model(
-            frame,
-            imgsz=self.imgsz,
-            conf=self.confidence_threshold,
-            iou=self.iou_threshold,
-            device=self.device,
-            verbose=False,
-        )
 
     def _parse_and_validate_results(
         self, raw_results: Any, frame_shape: tuple[int, ...], timestamp: float

@@ -7,8 +7,10 @@ import logging
 import threading
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from queue import Empty, Full, Queue
 from typing import Any
 
@@ -64,11 +66,7 @@ class StreamEvent:
 
 
 def _put_drop_oldest(q: Queue[Any], item: Any) -> bool:
-    """Insert into a bounded queue, dropping the oldest entry if full.
-
-    Returns:
-        True if an older entry was dropped due to queue overflow.
-    """
+    """Insert into a bounded queue, dropping the oldest entry if full."""
     dropped = False
     while True:
         try:
@@ -80,6 +78,66 @@ def _put_drop_oldest(q: Queue[Any], item: Any) -> bool:
                 q.get_nowait()
             except Empty:
                 return dropped
+
+
+class SubscriberChannel:
+    """Bounded per-subscriber event buffer that preserves terminal events even at size=1."""
+
+    def __init__(self, maxsize: int) -> None:
+        self.maxsize = max(1, int(maxsize))
+        self._cond = threading.Condition()
+        self._buffer: deque[StreamEvent] = deque(maxlen=self.maxsize)
+        self._terminal_event: StreamEvent | None = None
+        self._terminal_delivered = False
+        self._closed = False
+
+    def push(self, event: StreamEvent) -> bool:
+        """Enqueue event with drop-oldest overflow; returns True if an old event dropped."""
+        with self._cond:
+            dropped = len(self._buffer) >= self.maxsize
+            if event.end_of_stream:
+                self._terminal_event = event
+                self._terminal_delivered = False
+            self._buffer.append(event)
+            self._cond.notify_all()
+            return dropped
+
+    def close(self, terminal_event: StreamEvent | None = None) -> None:
+        """Mark channel closed without displacing queued terminal events."""
+        with self._cond:
+            if terminal_event is not None and self._terminal_event is None:
+                self._terminal_event = terminal_event
+            self._closed = True
+            self._cond.notify_all()
+
+    def get(self, timeout: float = 0.5) -> StreamEvent | None:
+        """Compatibility wrapper returning next StreamEvent or None when closed."""
+        event, is_closed = self.pop(timeout=timeout)
+        if event is not None:
+            return event
+        if is_closed:
+            return None
+        raise Empty
+
+    def pop(self, timeout: float = 0.5) -> tuple[StreamEvent | None, bool]:
+        """Retrieve next event or (None, is_closed) on timeout/EOF."""
+        with self._cond:
+            if not self._buffer and not self._closed:
+                self._cond.wait(timeout=timeout)
+
+            if self._buffer:
+                ev = self._buffer.popleft()
+                if ev.end_of_stream:
+                    self._terminal_delivered = True
+                return ev, False
+
+            if self._closed:
+                if self._terminal_event is not None and not self._terminal_delivered:
+                    self._terminal_delivered = True
+                    return self._terminal_event, False
+                return None, True
+
+            return None, False
 
 
 class StreamSession:
@@ -120,7 +178,7 @@ class StreamSession:
         self._frame_queue: Queue[EncodedFramePacket | None] = Queue(
             maxsize=config.frame_queue_size
         )
-        self._subscribers: dict[str, Queue[StreamEvent | None]] = {}
+        self._subscribers: dict[str, SubscriberChannel] = {}
         self._worker_thread: threading.Thread | None = None
         self._active_mjpeg_clients = 0
         self._frame_drops = 0
@@ -168,7 +226,10 @@ class StreamSession:
     def stop(self, reason: str = "Stream stopped by client.") -> None:
         """Signal graceful cancellation and wake all waiting consumers."""
         with self._lock:
-            if self._status in {"stopped", "completed", "failed"} and self.cancel_event.is_set():
+            if (
+                self._status in {"stopped", "completed", "failed"}
+                and self.cancel_event.is_set()
+            ):
                 return
             self.cancel_event.set()
             if self._status in {"initializing", "running"}:
@@ -197,34 +258,44 @@ class StreamSession:
     def join(self, timeout: float = 2.0) -> None:
         """Wait for the producer worker thread to exit and release its capture."""
         thread = self._worker_thread
-        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+        if (
+            thread is not None
+            and thread.is_alive()
+            and thread is not threading.current_thread()
+        ):
             thread.join(timeout=timeout)
 
-    def subscribe_events(self) -> tuple[str, Queue[StreamEvent | None]]:
-        """Register an isolated bounded queue for an SSE consumer."""
+    def subscribe_events(self) -> tuple[str, SubscriberChannel]:
+        """Register an isolated bounded channel for an SSE consumer."""
         sub_id = uuid.uuid4().hex
-        queue: Queue[StreamEvent | None] = Queue(maxsize=self.config.event_queue_size)
+        channel = SubscriberChannel(maxsize=self.config.event_queue_size)
         with self._lock:
-            self._subscribers[sub_id] = queue
+            self._subscribers[sub_id] = channel
             if self.ended_event.is_set():
-                if self._terminal_event is not None:
-                    _put_drop_oldest(queue, self._terminal_event)
-                _put_drop_oldest(queue, None)
-        return sub_id, queue
+                channel.close(terminal_event=self._terminal_event)
+        return sub_id, channel
 
     def unsubscribe_events(self, sub_id: str) -> None:
-        """Unregister an SSE consumer queue."""
+        """Unregister an SSE consumer channel."""
         with self._lock:
-            self._subscribers.pop(sub_id, None)
+            channel = self._subscribers.pop(sub_id, None)
+        if channel is not None:
+            channel.close()
 
     def _publish_event(self, event: StreamEvent | None) -> None:
         with self._lock:
             if event is not None and event.end_of_stream:
                 self._terminal_event = event
-            subscribers = list(self._subscribers.values())
+            channels = list(self._subscribers.values())
+
+        if event is None:
+            for ch in channels:
+                ch.close(terminal_event=self._terminal_event)
+            return
+
         dropped_any = 0
-        for sub_queue in subscribers:
-            if _put_drop_oldest(sub_queue, event):
+        for ch in channels:
+            if ch.push(event):
                 dropped_any += 1
         if dropped_any:
             with self._lock:
@@ -237,6 +308,36 @@ class StreamSession:
         if not ok or encoded is None or getattr(encoded, "size", 0) == 0:
             return None
         return bytes(encoded.tobytes())
+
+    def _emit_terminal_error(
+        self,
+        *,
+        frame_id: int,
+        message: str,
+        camera_available: bool = True,
+        inference_error: str | None = None,
+    ) -> None:
+        advisory = evaluate_advisory(
+            None,
+            frame_id=frame_id,
+            camera_available=camera_available,
+            inference_error=inference_error,
+        )
+        with self._lock:
+            self._status = "failed"
+        self._publish_event(
+            StreamEvent(
+                event_type="error",
+                stream_id=self.stream_id,
+                frame_id=frame_id,
+                timestamp=advisory.timestamp,
+                labels=[],
+                detections=[],
+                advisory=advisory.to_dict(),
+                message=message,
+                end_of_stream=True,
+            )
+        )
 
     def _run_producer(self) -> None:
         cap: Any = None
@@ -253,25 +354,20 @@ class StreamSession:
                 )
                 with self._lock:
                     self._startup_error = err_msg
-                    self._status = "failed"
                 self._ready_event.set()
-                advisory = evaluate_advisory(
-                    None, frame_id=0, camera_available=False
-                )
-                self._publish_event(
-                    StreamEvent(
-                        event_type="error",
-                        stream_id=self.stream_id,
-                        frame_id=0,
-                        timestamp=advisory.timestamp,
-                        labels=[],
-                        detections=[],
-                        advisory=advisory.to_dict(),
-                        message=err_msg,
-                        end_of_stream=True,
-                    )
+                self._emit_terminal_error(
+                    frame_id=0,
+                    message=err_msg,
+                    camera_available=not self.is_live,
+                    inference_error=err_msg if not self.is_live else None,
                 )
                 return
+
+            expected_frames = (
+                int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+                if not self.is_live
+                else 0
+            )
 
             with self._lock:
                 self._status = "running"
@@ -299,23 +395,27 @@ class StreamSession:
                 ret, frame = cap.read()
                 if not ret or frame is None or getattr(frame, "size", 0) == 0:
                     if self.is_live:
-                        advisory = evaluate_advisory(
-                            None, frame_id=frame_id, camera_available=False
+                        self._emit_terminal_error(
+                            frame_id=frame_id,
+                            message="Camera read failed during active stream.",
+                            camera_available=False,
                         )
-                        with self._lock:
-                            self._status = "failed"
-                        self._publish_event(
-                            StreamEvent(
-                                event_type="error",
-                                stream_id=self.stream_id,
-                                frame_id=frame_id,
-                                timestamp=advisory.timestamp,
-                                labels=[],
-                                detections=[],
-                                advisory=advisory.to_dict(),
-                                message="Camera read failed during active stream.",
-                                end_of_stream=True,
-                            )
+                    elif frame_id == 0:
+                        self._emit_terminal_error(
+                            frame_id=0,
+                            message="Video file contains no decodable frames.",
+                            camera_available=True,
+                            inference_error="Zero decodable video frames.",
+                        )
+                    elif (
+                        expected_frames >= 10
+                        and frame_id < expected_frames - max(3, int(expected_frames * 0.1))
+                    ):
+                        self._emit_terminal_error(
+                            frame_id=frame_id,
+                            message="Video decoding terminated prematurely (corrupted or truncated file).",
+                            camera_available=True,
+                            inference_error="Premature video decode failure.",
                         )
                     else:
                         advisory = evaluate_advisory(
@@ -376,13 +476,13 @@ class StreamSession:
                         frame_id=frame_id,
                         timestamp=now_ts,
                         camera_available=True,
-                        inference_error=str(exc),
+                        inference_error="Frame inference failed.",
                     )
                     output_frame = frame
                     detections_payload = []
                     labels_payload = []
                     event_type = "error"
-                    event_msg = str(exc)
+                    event_msg = "Frame inference failed."
 
                 jpeg_bytes = self._encode_frame(output_frame)
                 if jpeg_bytes is None:
@@ -407,24 +507,11 @@ class StreamSession:
                         )
                     )
                     if consecutive_encode_failures >= 5:
-                        with self._lock:
-                            self._status = "failed"
-                        self._publish_event(
-                            StreamEvent(
-                                event_type="error",
-                                stream_id=self.stream_id,
-                                frame_id=frame_id,
-                                timestamp=time.time(),
-                                labels=[],
-                                detections=[],
-                                advisory=evaluate_advisory(
-                                    None,
-                                    frame_id=frame_id,
-                                    inference_error="Repeated JPEG encoding failures.",
-                                ).to_dict(),
-                                message="Stream stopped after repeated JPEG encoding failures.",
-                                end_of_stream=True,
-                            )
+                        self._emit_terminal_error(
+                            frame_id=frame_id,
+                            message="Stream stopped after repeated JPEG encoding failures.",
+                            camera_available=True,
+                            inference_error="Repeated JPEG encoding failures.",
                         )
                         break
                     continue
@@ -468,24 +555,13 @@ class StreamSession:
                 exc,
             )
             with self._lock:
-                self._startup_error = self._startup_error or str(exc)
-                self._status = "failed"
+                self._startup_error = self._startup_error or "Internal stream error."
             self._ready_event.set()
-            advisory = evaluate_advisory(
-                None, frame_id=frame_id, inference_error=str(exc)
-            )
-            self._publish_event(
-                StreamEvent(
-                    event_type="error",
-                    stream_id=self.stream_id,
-                    frame_id=frame_id,
-                    timestamp=advisory.timestamp,
-                    labels=[],
-                    detections=[],
-                    advisory=advisory.to_dict(),
-                    message=f"Stream error: {exc}",
-                    end_of_stream=True,
-                )
+            self._emit_terminal_error(
+                frame_id=frame_id,
+                message="Stream encountered an internal error.",
+                camera_available=True,
+                inference_error="Internal stream error.",
             )
         finally:
             if cap is not None:
@@ -539,27 +615,25 @@ class StreamSession:
 
     def iter_sse_events(self, channel: str = "events") -> Iterator[str]:
         """Yield SSE formatted messages for 'events', 'labels', or 'navigation' channels."""
-        sub_id, queue = self.subscribe_events()
+        sub_id, sub_channel = self.subscribe_events()
         self.last_activity_at = time.monotonic()
         try:
             while True:
-                try:
-                    event = queue.get(timeout=0.5)
-                except Empty:
-                    if self.ended_event.is_set() and queue.empty():
+                event, is_closed = sub_channel.pop(timeout=0.5)
+                if event is None:
+                    if is_closed:
                         break
                     yield ": keepalive\n\n"
                     continue
-
-                if event is None:
-                    break
 
                 self.last_activity_at = time.monotonic()
                 if channel == "labels":
                     payload = ", ".join(event.labels) if event.labels else "None"
                     yield f"data: {payload}\n\n"
                 elif channel == "navigation":
-                    state = event.advisory.get("state", AdvisoryState.INSUFFICIENT_INFORMATION.value)
+                    state = event.advisory.get(
+                        "state", AdvisoryState.INSUFFICIENT_INFORMATION.value
+                    )
                     yield f"data: {state}\n\n"
                 else:
                     yield f"event: {event.event_type}\ndata: {event.to_json()}\n\n"
@@ -571,7 +645,7 @@ class StreamSession:
 
 
 class StreamSessionManager:
-    """Thread-safe registry managing isolated stream sessions per user session."""
+    """Thread-safe registry managing isolated stream sessions with atomic capacity reservations."""
 
     def __init__(
         self,
@@ -588,6 +662,16 @@ class StreamSessionManager:
         self._lock = threading.RLock()
         self._sessions: dict[str, StreamSession] = {}
         self._owner_active: dict[str, str] = {}
+        self._owner_locks: dict[str, threading.Lock] = {}
+        self._reservations: set[str] = set()
+
+    def _get_owner_lock(self, owner_session_id: str) -> threading.Lock:
+        with self._lock:
+            lock = self._owner_locks.get(owner_session_id)
+            if lock is None:
+                lock = threading.Lock()
+                self._owner_locks[owner_session_id] = lock
+            return lock
 
     def start_session(
         self,
@@ -597,60 +681,71 @@ class StreamSessionManager:
         is_live: bool,
         startup_timeout_sec: float = 5.0,
     ) -> tuple[StreamSession | None, str | None]:
-        """Create and start a new isolated stream session for owner_session_id.
+        """Atomically reserve capacity, serialize per-owner startup, and launch stream."""
+        owner_lock = self._get_owner_lock(owner_session_id)
+        with owner_lock:
+            reservation_id = uuid.uuid4().hex
+            previous_session: StreamSession | None = None
 
-        Stopping any previous stream owned by the same owner_session_id prevents
-        duplicate workers for that user without affecting other users' sessions.
-        """
-        previous_session: StreamSession | None = None
-        with self._lock:
-            self._prune_finished_locked()
+            with self._lock:
+                self._prune_finished_locked()
 
-            prev_id = self._owner_active.pop(owner_session_id, None)
-            if prev_id:
-                previous_session = self._sessions.get(prev_id)
+                prev_id = self._owner_active.pop(owner_session_id, None)
+                if prev_id:
+                    previous_session = self._sessions.get(prev_id)
 
-            active_count = sum(
-                1 for sess in self._sessions.values() if not sess.ended_event.is_set()
-            )
-            if (
-                previous_session is None
-                and active_count >= self.config.max_concurrent_sessions
-            ):
-                return (
-                    None,
-                    "Maximum concurrent stream limit reached; try again shortly.",
+                active_count = sum(
+                    1
+                    for sess in self._sessions.values()
+                    if not sess.ended_event.is_set()
+                    and sess is not previous_session
+                )
+                if (
+                    active_count + len(self._reservations)
+                    >= self.config.max_concurrent_sessions
+                ):
+                    return (
+                        None,
+                        "Maximum concurrent stream limit reached; try again shortly.",
+                    )
+
+                self._reservations.add(reservation_id)
+
+            try:
+                if previous_session is not None:
+                    previous_session.stop(reason="Replaced by new stream start request.")
+                    previous_session.join(timeout=2.0)
+
+                stream_id = uuid.uuid4().hex
+                session_obj = StreamSession(
+                    stream_id=stream_id,
+                    owner_session_id=owner_session_id,
+                    source=source,
+                    is_live=is_live,
+                    detector=self.detector,
+                    config=self.config,
+                    capture_factory=self._capture_factory,
+                    jpeg_encoder=self._jpeg_encoder,
                 )
 
-        if previous_session is not None:
-            previous_session.stop(reason="Replaced by new stream start request.")
-            previous_session.join(timeout=2.0)
+                with self._lock:
+                    self._sessions[stream_id] = session_obj
+                    self._owner_active[owner_session_id] = stream_id
+                    self._reservations.discard(reservation_id)
 
-        stream_id = uuid.uuid4().hex
-        session_obj = StreamSession(
-            stream_id=stream_id,
-            owner_session_id=owner_session_id,
-            source=source,
-            is_live=is_live,
-            detector=self.detector,
-            config=self.config,
-            capture_factory=self._capture_factory,
-            jpeg_encoder=self._jpeg_encoder,
-        )
+                ok, err = session_obj.start(startup_timeout_sec=startup_timeout_sec)
+                if not ok:
+                    session_obj.join(timeout=1.0)
+                    with self._lock:
+                        if self._owner_active.get(owner_session_id) == stream_id:
+                            self._owner_active.pop(owner_session_id, None)
+                        self._sessions.pop(stream_id, None)
+                    return None, err
 
-        with self._lock:
-            self._sessions[stream_id] = session_obj
-            self._owner_active[owner_session_id] = stream_id
-
-        ok, err = session_obj.start(startup_timeout_sec=startup_timeout_sec)
-        if not ok:
-            session_obj.join(timeout=1.0)
-            with self._lock:
-                if self._owner_active.get(owner_session_id) == stream_id:
-                    self._owner_active.pop(owner_session_id, None)
-            return None, err
-
-        return session_obj, None
+                return session_obj, None
+            finally:
+                with self._lock:
+                    self._reservations.discard(reservation_id)
 
     def get_authorized_session(
         self, owner_session_id: str, stream_id: str | None = None
@@ -699,6 +794,19 @@ class StreamSessionManager:
             return sum(
                 1 for sess in self._sessions.values() if not sess.ended_event.is_set()
             )
+
+    def active_source_paths(self) -> set[Path]:
+        """Return resolved Paths for video files currently in use by active sessions."""
+        with self._lock:
+            paths: set[Path] = set()
+            for sess in self._sessions.values():
+                if (
+                    not sess.ended_event.is_set()
+                    and not sess.is_live
+                    and isinstance(sess.source, str)
+                ):
+                    paths.add(Path(sess.source).resolve())
+            return paths
 
     def _prune_finished_locked(self) -> None:
         now = time.time()
