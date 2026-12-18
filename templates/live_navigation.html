@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Autonomous Vehicle Navigation</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
+
+    <style>
+        body {
+            margin: 0;
+            background: #000;
+            font-family: Arial, sans-serif;
+            color: white;
+            text-align: center;
+            padding: 16px;
+            box-sizing: border-box;
+        }
+
+        h1 {
+            margin-top: 12px;
+            font-size: clamp(22px, 4vw, 32px);
+        }
+
+        .notice {
+            font-size: 13px;
+            color: #b8c7ce;
+            margin: 6px auto 12px;
+            max-width: 900px;
+        }
+
+        .status-banner {
+            margin: 12px auto;
+            padding: 10px 14px;
+            width: 90%;
+            max-width: 720px;
+            border-radius: 6px;
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            font-size: 14px;
+            box-sizing: border-box;
+        }
+
+        .status-banner.error {
+            background: rgba(220, 53, 69, 0.25);
+            border-color: #f5c2c7;
+            color: #ffd6d9;
+        }
+
+        .status-banner.success {
+            background: rgba(40, 167, 69, 0.22);
+            border-color: #75b798;
+            color: #d1e7dd;
+        }
+
+        #videoFeed {
+            width: 95%;
+            max-width: 900px;
+            min-height: 220px;
+            background: #111;
+            border: 3px solid #00ffcc;
+            margin-top: 14px;
+            border-radius: 8px;
+            object-fit: contain;
+        }
+
+        .panel {
+            margin-top: 16px;
+            font-size: 18px;
+        }
+
+        .box {
+            margin: 10px auto;
+            padding: 12px;
+            width: 90%;
+            max-width: 720px;
+            border-radius: 6px;
+            background: rgba(255,255,255,0.1);
+            box-sizing: border-box;
+        }
+
+        .summary-text {
+            margin-top: 6px;
+            font-size: 14px;
+            color: #d9e2ec;
+        }
+
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 10px;
+            margin-top: 12px;
+        }
+
+        button {
+            padding: 12px 25px;
+            font-size: 16px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+
+        button:disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+        }
+
+        button:focus-visible {
+            outline: 3px solid #00ffcc;
+            outline-offset: 2px;
+        }
+
+        .start {
+            background: #28a745;
+            color: white;
+        }
+
+        .stop {
+            background: #dc3545;
+            color: white;
+        }
+
+        .home {
+            background: #007bff;
+            color: white;
+        }
+    </style>
+</head>
+<body>
+
+<main>
+    <h1>Autonomous Vehicle Navigation</h1>
+    <p class="notice">{{ simulation_notice }}</p>
+
+    <div id="statusBanner" class="status-banner" role="status" aria-live="polite">
+        Ready to start stream.
+    </div>
+
+    <img id="videoFeed" src="" alt="Live obstacle detection video stream">
+
+    <div class="panel">
+        <div class="box" aria-live="polite">
+            <strong>Detected Object:</strong>
+            <div id="labels">Waiting...</div>
+        </div>
+
+        <div class="box" aria-live="polite">
+            <strong>Observational Advisory:</strong>
+            <div id="navigation">Waiting...</div>
+            <div id="advisorySummary" class="summary-text"></div>
+        </div>
+    </div>
+
+    <div class="controls">
+        <button id="startBtn" type="button" class="start" onclick="start()">Start</button>
+        <button id="stopBtn" type="button" class="stop" onclick="stop()" disabled>Stop</button>
+        <button id="homeBtn" type="button" class="home" onclick="goHome()">Return to Home</button>
+    </div>
+</main>
+
+<script>
+let eventSource = null;
+let activeStreamId = null;
+let isStarting = false;
+let isRunning = false;
+
+const params = new URLSearchParams(window.location.search);
+const sourceType = params.get("source") || "live";
+const filename = params.get("filename") || "";
+
+const startBtn = document.getElementById("startBtn");
+const stopBtn = document.getElementById("stopBtn");
+const videoFeed = document.getElementById("videoFeed");
+const labelsEl = document.getElementById("labels");
+const navEl = document.getElementById("navigation");
+const advisorySummaryEl = document.getElementById("advisorySummary");
+const statusBanner = document.getElementById("statusBanner");
+
+function getCsrfToken() {
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute("content") : "";
+}
+
+function setStatus(message, kind = "") {
+    statusBanner.innerText = message;
+    statusBanner.className = kind ? `status-banner ${kind}` : "status-banner";
+}
+
+function resetObservationDisplay() {
+    labelsEl.innerText = "Waiting...";
+    navEl.innerText = "Waiting...";
+    advisorySummaryEl.innerText = "";
+}
+
+function updateControls(running, starting) {
+    isRunning = running;
+    isStarting = starting;
+    startBtn.disabled = running || starting;
+    stopBtn.disabled = !running && !starting;
+}
+
+function closeEventStream() {
+    if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+    }
+}
+
+async function start() {
+    if (isStarting || isRunning) {
+        return;
+    }
+
+    updateControls(false, true);
+    resetObservationDisplay();
+    closeEventStream();
+    setStatus("Starting video stream...");
+
+    const body = new URLSearchParams({
+        source: sourceType,
+        filename: filename
+    });
+
+    try {
+        const response = await fetch("/start_stream", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-CSRF-Token": getCsrfToken()
+            },
+            body: body.toString()
+        });
+
+        let data = {};
+        try {
+            data = await response.json();
+        } catch (_err) {
+            data = {};
+        }
+
+        if (!response.ok || !data.ok || !data.stream_id) {
+            const errorMsg = data.error || `Failed to start stream (HTTP ${response.status}).`;
+            setStatus(errorMsg, "error");
+            updateControls(false, false);
+            return;
+        }
+
+        activeStreamId = data.stream_id;
+        updateControls(true, false);
+        setStatus("Stream active.", "success");
+
+        const encodedId = encodeURIComponent(activeStreamId);
+        videoFeed.src = `/video_feed?stream_id=${encodedId}`;
+        connectEventsStream(encodedId);
+    } catch (_err) {
+        setStatus("Network error while starting stream.", "error");
+        updateControls(false, false);
+    }
+}
+
+function connectEventsStream(encodedStreamId) {
+    closeEventStream();
+    eventSource = new EventSource(`/events_stream?stream_id=${encodedStreamId}`);
+
+    function handlePayload(rawData) {
+        let payload;
+        try {
+            payload = JSON.parse(rawData);
+        } catch (_err) {
+            return;
+        }
+
+        if (payload.stream_id !== activeStreamId) {
+            return;
+        }
+
+        if (payload.advisory) {
+            navEl.innerText = payload.advisory.state || "INSUFFICIENT_INFORMATION";
+            advisorySummaryEl.innerText = payload.advisory.summary || "";
+        }
+
+        if (Array.isArray(payload.labels)) {
+            labelsEl.innerText = payload.labels.length > 0
+                ? payload.labels.join(", ")
+                : "No configured road objects detected";
+        }
+
+        if (payload.event_type === "end") {
+            setStatus(payload.message || "Video playback completed.", "success");
+            finalizeLocalStream(false);
+        } else if (payload.event_type === "error") {
+            setStatus(payload.message || "Stream encountered an error.", "error");
+            if (payload.end_of_stream) {
+                finalizeLocalStream(false);
+            }
+        } else if (payload.event_type === "status" && payload.end_of_stream) {
+            setStatus(payload.message || "Stream stopped.");
+            finalizeLocalStream(false);
+        }
+    }
+
+    eventSource.addEventListener("observation", (e) => handlePayload(e.data));
+    eventSource.addEventListener("status", (e) => handlePayload(e.data));
+    eventSource.addEventListener("error", (e) => {
+        if (e && e.data) {
+            handlePayload(e.data);
+        }
+    });
+    eventSource.addEventListener("end", (e) => handlePayload(e.data));
+
+    eventSource.onerror = () => {
+        if (!isRunning) {
+            closeEventStream();
+        }
+    };
+}
+
+function finalizeLocalStream(clearDisplay = true) {
+    closeEventStream();
+    videoFeed.src = "";
+    activeStreamId = null;
+    updateControls(false, false);
+    if (clearDisplay) {
+        resetObservationDisplay();
+    }
+}
+
+async function stop() {
+    const streamToStop = activeStreamId;
+    finalizeLocalStream(true);
+    setStatus("Stopping stream...");
+
+    try {
+        const body = new URLSearchParams();
+        if (streamToStop) {
+            body.set("stream_id", streamToStop);
+        }
+        const response = await fetch("/stop_stream", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-CSRF-Token": getCsrfToken()
+            },
+            body: body.toString()
+        });
+        if (!response.ok) {
+            setStatus(`Stream stop returned HTTP ${response.status}.`, "error");
+            return;
+        }
+        setStatus("Stream stopped.");
+    } catch (_err) {
+        setStatus("Failed to reach server while stopping stream.", "error");
+    }
+}
+
+function stopOnLeave() {
+    if (!isRunning && !activeStreamId) {
+        return;
+    }
+    const streamToStop = activeStreamId;
+    closeEventStream();
+    videoFeed.src = "";
+    const body = new URLSearchParams();
+    body.set("csrf_token", getCsrfToken());
+    if (streamToStop) {
+        body.set("stream_id", streamToStop);
+    }
+    fetch("/stop_stream", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "X-CSRF-Token": getCsrfToken()
+        },
+        body: body.toString(),
+        keepalive: true
+    }).catch(() => {});
+}
+
+window.addEventListener("pagehide", stopOnLeave);
+window.addEventListener("beforeunload", stopOnLeave);
+
+function goHome() {
+    stopOnLeave();
+    window.location.href = "{{ url_for('index') }}";
+}
+</script>
+
+</body>
+</html>

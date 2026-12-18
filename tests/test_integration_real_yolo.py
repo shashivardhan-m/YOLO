@@ -1,0 +1,110 @@
+"""Real YOLOv8n and sample-video integration tests (non-mocked)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import cv2
+import pytest
+
+from autonav.advisory import AdvisoryState, evaluate_advisory
+from autonav.config import DEFAULT_ALLOWED_CLASSES, AppConfig
+from autonav.detector import ClassConfigurationError, ObjectDetector
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+MODEL_PATH = PROJECT_ROOT / "yolov8n.pt"
+SAMPLE_VIDEO = PROJECT_ROOT / "input.mp4"
+
+
+@pytest.mark.integration
+def test_real_yolov8n_loads_and_validates_coco_classes() -> None:
+    if not MODEL_PATH.exists():
+        pytest.skip("yolov8n.pt not found in project root.")
+
+    detector = ObjectDetector(
+        model_path=MODEL_PATH,
+        allowed_classes=DEFAULT_ALLOWED_CLASSES,
+        confidence_threshold=0.35,
+        iou_threshold=0.45,
+        imgsz=640,
+        device="cpu",
+    )
+    detector.load()
+
+    assert detector.is_loaded
+    assert detector.model_names[3] == "motorcycle"
+    assert "person" in detector.model_names.values()
+    assert "traffic light" in detector.model_names.values()
+
+
+@pytest.mark.integration
+def test_real_yolov8n_rejects_motorbike_mismatch() -> None:
+    if not MODEL_PATH.exists():
+        pytest.skip("yolov8n.pt not found in project root.")
+
+    bad_detector = ObjectDetector(
+        model_path=MODEL_PATH,
+        allowed_classes=("person", "motorbike"),
+        device="cpu",
+    )
+    with pytest.raises(ClassConfigurationError, match="motorbike"):
+        bad_detector.load()
+
+
+@pytest.mark.integration
+def test_real_yolov8n_inference_on_sample_video_frames() -> None:
+    if not MODEL_PATH.exists() or not SAMPLE_VIDEO.exists():
+        pytest.skip("yolov8n.pt or input.mp4 missing in project root.")
+
+    cfg = AppConfig.from_env(
+        overrides={
+            "testing": True,
+            "model_path": MODEL_PATH,
+            "device": "cpu",
+            "confidence_threshold": 0.25,
+        }
+    )
+    detector = ObjectDetector(
+        model_path=cfg.model_path,
+        allowed_classes=cfg.allowed_classes,
+        confidence_threshold=cfg.confidence_threshold,
+        iou_threshold=cfg.iou_threshold,
+        imgsz=cfg.inference_imgsz,
+        device=cfg.device,
+    )
+    detector.load()
+
+    cap = cv2.VideoCapture(str(SAMPLE_VIDEO))
+    assert cap.isOpened()
+    frames_checked = 0
+    total_detections = 0
+    observed_labels: set[str] = set()
+
+    try:
+        while frames_checked < 10:
+            ret, frame = cap.read()
+            if not ret or frame is None:
+                break
+            frames_checked += 1
+            result = detector.detect(frame, frame_id=frames_checked)
+            advisory = evaluate_advisory(
+                result.detections,
+                frame_id=result.frame_id,
+                timestamp=result.timestamp,
+                hazard_classes=cfg.hazard_classes,
+            )
+            assert advisory.state in set(AdvisoryState)
+            assert "MOVE FORWARD" not in advisory.summary
+            assert "ROAD CLEAR" not in advisory.summary
+            total_detections += len(result.detections)
+            for det in result.detections:
+                observed_labels.add(det.label)
+                assert det.label in cfg.allowed_classes
+                assert 0.0 <= det.confidence <= 1.0
+                assert len(det.bbox) == 4
+    finally:
+        cap.release()
+
+    assert frames_checked > 0
+    assert total_detections > 0
+    assert observed_labels.issubset(set(cfg.allowed_classes))

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Upload Navigation Video</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #222;
+            color: white;
+            text-align: center;
+            margin: 0;
+            padding: 60px 16px;
+        }
+        main {
+            max-width: 520px;
+            margin: 0 auto;
+        }
+        .alert {
+            margin: 16px auto;
+            padding: 12px 16px;
+            border-radius: 6px;
+            background: rgba(220, 53, 69, 0.25);
+            border: 1px solid #f5c2c7;
+            color: #ffd6d9;
+            font-size: 15px;
+        }
+        .field-group {
+            margin: 20px 0;
+        }
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-size: 15px;
+        }
+        input, button {
+            padding: 12px;
+            font-size: 16px;
+            margin: 10px;
+            max-width: 100%;
+            box-sizing: border-box;
+        }
+        button {
+            background: #007bff;
+            border: none;
+            color: white;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+        button:hover,
+        button:focus-visible {
+            background: #3399ff;
+            outline: 3px solid #00ffcc;
+            outline-offset: 2px;
+        }
+        .home {
+            background: #28a745;
+        }
+        .home:hover,
+        .home:focus-visible {
+            background: #3ecf6d;
+        }
+        .hint {
+            font-size: 13px;
+            color: #cccccc;
+        }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>Upload Road Video</h1>
+        <p class="hint">Allowed formats: MP4, AVI, MOV, MKV. {{ simulation_notice }}</p>
+
+        {% with messages = get_flashed_messages() %}
+            {% if messages %}
+                <div class="alert" role="alert" aria-live="assertive">
+                    {% for message in messages %}
+                        <div>{{ message }}</div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <form method="POST" enctype="multipart/form-data">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <div class="field-group">
+                <label for="video_file">Select a road video file</label>
+                <input id="video_file" type="file" name="video_file" accept=".mp4,.avi,.mov,.mkv,video/*" required>
+            </div>
+            <button type="submit">Upload &amp; Start</button>
+        </form>
+
+        <button type="button" class="home" onclick="goHome()">Return to Home</button>
+    </main>
+
+    <script>
+        function goHome() {
+            window.location.href = "{{ url_for('index') }}";
+        }
+    </script>
+</body>
+</html>

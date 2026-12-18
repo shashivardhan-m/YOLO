@@ -1,0 +1,6 @@
+-r requirements.txt
+
+# Testing, coverage & linting
+pytest==8.4.2
+pytest-cov==7.1.0
+ruff==0.17.6

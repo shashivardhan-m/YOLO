@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Navigation Mode</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #111;
+            color: white;
+            text-align: center;
+            margin: 0;
+            padding: 60px 16px;
+        }
+        main {
+            max-width: 420px;
+            margin: 0 auto;
+        }
+        a.nav-btn {
+            display: block;
+            width: 100%;
+            max-width: 320px;
+            margin: 18px auto;
+            padding: 15px;
+            background: #28a745;
+            color: white;
+            text-decoration: none;
+            border-radius: 8px;
+            font-size: 18px;
+            box-sizing: border-box;
+        }
+        a.nav-btn:hover,
+        a.nav-btn:focus-visible {
+            background: #34d058;
+            outline: 3px solid #00ffcc;
+            outline-offset: 2px;
+        }
+        a.home-link {
+            background: #007bff;
+        }
+        a.home-link:hover,
+        a.home-link:focus-visible {
+            background: #3399ff;
+        }
+        .notice {
+            font-size: 13px;
+            color: #cccccc;
+            margin-bottom: 24px;
+        }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>Select Navigation Input</h1>
+        <p class="notice">{{ simulation_notice }}</p>
+
+        <a class="nav-btn" href="{{ url_for('live_navigation') }}">Live Camera Navigation</a>
+        <a class="nav-btn" href="{{ url_for('upload_navigation') }}">Upload Video Navigation</a>
+        <a class="nav-btn home-link" href="{{ url_for('index') }}">Return to Home</a>
+    </main>
+</body>
+</html>

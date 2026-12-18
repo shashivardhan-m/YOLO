@@ -1,0 +1,29 @@
+# Python artifacts & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+
+# Testing & linting caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Environment secrets
+.env
+.env.local
+
+# Generated user uploads & runtime logs
+uploads/*
+!uploads/.gitkeep
+*.log
+
+# OS / IDE metadata
+.DS_Store
+.vscode/
+.idea/
