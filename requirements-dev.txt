@@ -1,6 +1,7 @@
 -r requirements.txt
 
-# Testing, coverage & linting
+# Testing, coverage, linting & type checking
 pytest==8.4.2
 pytest-cov==7.1.0
 ruff==0.17.6
+mypy>=1.11.0

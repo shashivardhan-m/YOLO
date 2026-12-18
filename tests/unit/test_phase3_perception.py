@@ -270,3 +270,34 @@ def test_model_checksum_verification_warmup_and_onnx_detector(tmp_path: Path) ->
 
     cfg = AppConfig.from_yaml("configs/default.yaml", overrides={"testing": True})
     assert cfg.model_variant == "yolov8n"
+
+    # Verify ONNXObjectDetector decode + NMS pipeline
+    dummy_onnx = tmp_path / "m.onnx"
+    dummy_onnx.write_bytes(b"onnx")
+    onnx_det2 = ONNXObjectDetector(
+        dummy_onnx, {0: "person", 2: "car"}, ("person", "car"), imgsz=640
+    )
+
+    class FakeOrtInput:
+        name = "images"
+
+    class FakeOrtSession:
+        def get_inputs(self):
+            return [FakeOrtInput()]
+
+        def run(self, _out_names, _feed):
+            # shape (1, 4 + 3, 2): 2 candidate anchors
+            arr = np.zeros((1, 7, 2), dtype=np.float32)
+            # anchor 0: person at center (320, 320), size (100, 120), score 0.9
+            arr[0, :4, 0] = [320.0, 320.0, 100.0, 120.0]
+            arr[0, 4 + 0, 0] = 0.9
+            # anchor 1: car overlapping with lower score 0.2 (below thresh)
+            arr[0, :4, 1] = [100.0, 100.0, 50.0, 50.0]
+            arr[0, 4 + 2, 1] = 0.2
+            return [arr]
+
+    onnx_det2._session = FakeOrtSession()
+    onnx_det2._input_name = "images"
+    onnx_res = onnx_det2.detect(make_blank_frame(640, 640), frame_id=1)
+    assert len(onnx_res.detections) == 1
+    assert onnx_res.detections[0].label == "person"

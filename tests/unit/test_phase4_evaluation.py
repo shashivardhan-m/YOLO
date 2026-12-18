@@ -9,7 +9,11 @@ import cv2
 import numpy as np
 import pytest
 
-from autonav.evaluation.benchmark import apply_synthetic_perturbation, run_robustness_suite
+from autonav.evaluation.benchmark import (
+    apply_synthetic_perturbation,
+    execute_full_evaluation,
+    run_robustness_suite,
+)
 from autonav.evaluation.datasets import (
     DatasetSample,
     dataset_statistics,
@@ -34,7 +38,7 @@ from autonav.evaluation.visualization import (
     plot_robustness_chart,
 )
 from autonav.perception.detector import ObjectDetector
-from tests.conftest import FakeYOLO, make_blank_frame
+from tests.conftest import FakeYOLO, create_valid_mp4_file, make_blank_frame
 
 
 def test_detection_and_tracking_metrics_exact_and_edge_cases() -> None:
@@ -219,3 +223,48 @@ def test_visualizations_and_robustness_suite(tmp_path: Path) -> None:
     p5 = plot_pr_curves({"person": {"recall": [0.5, 1.0], "precision": [1.0, 0.8]}}, tmp_path / "pr.png")
     for p in (p1, p2, p3, p4, p5):
         assert p.exists() and p.stat().st_size > 100
+
+
+def test_execute_full_evaluation_generates_all_reports_and_figures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    video = create_valid_mp4_file(tmp_path / "sample.mp4", num_frames=6)
+    model_file = tmp_path / "yolov8n.pt"
+    model_file.write_bytes(b"weights")
+    rep_dir = tmp_path / "reports"
+
+    monkeypatch.setattr(
+        "autonav.evaluation.benchmark.ObjectDetector",
+        lambda *a, **kw: ObjectDetector(
+            model_path=model_file,
+            allowed_classes=kw.get("allowed_classes", ("person", "car")),
+            confidence_threshold=kw.get("confidence_threshold", 0.35),
+            device="cpu",
+            model_factory=lambda _p: FakeYOLO(
+                detections_per_call=[[([10, 10, 60, 60], 0, 0.9)]]
+            ),
+        ),
+    )
+
+    out = execute_full_evaluation(
+        video_path=video,
+        model_path=model_file,
+        reports_dir=rep_dir,
+        max_frames=5,
+        device="cpu",
+    )
+    assert len(out["experiments"]) == 3
+    for fname in (
+        "baseline_results.json",
+        "model_comparison.csv",
+        "performance_metrics.csv",
+        "ablation_results.csv",
+        "robustness_results.csv",
+        "blocked_experiments.json",
+        "experiment_summary.md",
+        "failure_analysis.md",
+        "figures/model_comparison.png",
+        "figures/ablation_study.png",
+        "figures/robustness_evaluation.png",
+    ):
+        assert (rep_dir / fname).exists(), f"Missing {fname}"

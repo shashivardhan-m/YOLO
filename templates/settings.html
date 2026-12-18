@@ -1,0 +1,124 @@
+{% extends "_base.html" %}
+{% set active_page = "settings" %}
+
+{% block title %}Settings — AutoNav AI{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>Model &amp; Perception Settings</h1>
+    <p>Configure thresholds, input resolution, model checkpoint, and optional Phase 3 computer vision modules.</p>
+</div>
+
+<div id="settingsStatus" class="status-banner" role="status" aria-live="polite" style="display:none;"></div>
+
+<form id="settingsForm" class="card">
+    <h2>Runtime Inference Configuration</h2>
+    <div class="form-grid" style="margin-bottom: 18px;">
+        <div class="field">
+            <label for="modelPathSelect">Local Model Checkpoint</label>
+            <select id="modelPathSelect" name="model_path"></select>
+        </div>
+        <div class="field">
+            <label for="confInput">Confidence Threshold (0.05 – 0.95)</label>
+            <input id="confInput" type="number" step="0.05" min="0.05" max="0.95" value="0.35">
+        </div>
+        <div class="field">
+            <label for="iouInput">IoU Threshold (0.10 – 0.95)</label>
+            <input id="iouInput" type="number" step="0.05" min="0.10" max="0.95" value="0.45">
+        </div>
+        <div class="field">
+            <label for="imgszSelect">Inference Resolution</label>
+            <select id="imgszSelect">
+                <option value="320">320 px</option>
+                <option value="416">416 px</option>
+                <option value="640" selected>640 px</option>
+                <option value="960">960 px</option>
+            </select>
+        </div>
+    </div>
+
+    <h3>Optional Perception Modules</h3>
+    <div class="form-grid" style="margin-bottom: 18px;">
+        <label class="toggle-row"><input id="trkToggle" type="checkbox"> ByteTrack Multi-Object Tracking</label>
+        <label class="toggle-row"><input id="sigToggle" type="checkbox"> Traffic Signal State Classifier</label>
+        <label class="toggle-row"><input id="segToggle" type="checkbox"> Road Segmentation (SegFormer)</label>
+        <label class="toggle-row"><input id="depToggle" type="checkbox"> Monocular Depth (MiDaS / DepthAnything)</label>
+        <label class="toggle-row"><input id="tmpToggle" type="checkbox"> Temporal Hysteresis Filter</label>
+    </div>
+
+    <div class="controls-row">
+        <button type="submit" class="btn btn-primary">Apply Settings</button>
+        <span id="deviceInfo" class="kpi-sub mono">Active Device: --</span>
+    </div>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function getCsrfToken() {
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute("content") : "";
+}
+
+function showMsg(msg, isError = false) {
+    const el = document.getElementById("settingsStatus");
+    el.style.display = "block";
+    el.className = isError ? "status-banner error" : "status-banner success";
+    el.innerText = msg;
+}
+
+async function loadSettings() {
+    const res = await fetch("/api/settings");
+    if (!res.ok) return;
+    const data = await res.json();
+    const s = data.settings;
+
+    const sel = document.getElementById("modelPathSelect");
+    sel.innerHTML = (s.available_local_models || []).map((m) =>
+        `<option value="${m.path}">${m.name} (${m.size_mb} MB)</option>`
+    ).join("");
+
+    document.getElementById("confInput").value = s.detector.confidence_threshold;
+    document.getElementById("iouInput").value = s.detector.iou_threshold;
+    document.getElementById("imgszSelect").value = String(s.detector.imgsz);
+    document.getElementById("trkToggle").checked = Boolean(s.modules.tracking.enabled);
+    document.getElementById("sigToggle").checked = Boolean(s.modules.traffic_signal.enabled);
+    document.getElementById("segToggle").checked = Boolean(s.modules.segmentation.enabled);
+    document.getElementById("depToggle").checked = Boolean(s.modules.depth.enabled);
+    document.getElementById("tmpToggle").checked = Boolean(s.modules.temporal_filter.enabled);
+    document.getElementById("deviceInfo").innerText = `Active Device: ${s.detector.device}`;
+}
+
+document.getElementById("settingsForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+        model_path: document.getElementById("modelPathSelect").value || null,
+        confidence_threshold: parseFloat(document.getElementById("confInput").value),
+        iou_threshold: parseFloat(document.getElementById("iouInput").value),
+        inference_imgsz: parseInt(document.getElementById("imgszSelect").value, 10),
+        enable_tracking: document.getElementById("trkToggle").checked,
+        enable_traffic_signal: document.getElementById("sigToggle").checked,
+        enable_segmentation: document.getElementById("segToggle").checked,
+        enable_depth: document.getElementById("depToggle").checked,
+        enable_temporal_filter: document.getElementById("tmpToggle").checked
+    };
+
+    const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": getCsrfToken()
+        },
+        body: JSON.stringify(payload)
+    });
+    const out = await res.json();
+    if (res.ok && out.ok) {
+        showMsg("Runtime settings updated successfully.", false);
+    } else {
+        showMsg(out.error || "Failed to update settings.", true);
+    }
+});
+
+loadSettings();
+</script>
+{% endblock %}

@@ -1,0 +1,82 @@
+{% extends "_base.html" %}
+{% set active_page = "health" %}
+
+{% block title %}System Health — AutoNav AI{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>System Health &amp; Telemetry</h1>
+    <p>Live availability of models, stream workers, bounded queues, and process resource consumption.</p>
+</div>
+
+<div class="grid grid-4" style="margin-bottom: 16px;">
+    <div class="card">
+        <div class="kpi-label">Model Health</div>
+        <div id="shModel" class="kpi-value">--</div>
+        <div id="shDevice" class="kpi-sub">--</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Active Workers</div>
+        <div id="shWorkers" class="kpi-value">0</div>
+        <div class="kpi-sub">Session-isolated threads</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Process RAM</div>
+        <div id="shRam" class="kpi-value">-- MB</div>
+        <div id="shCpu" class="kpi-sub">CPU: --%</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">GPU Memory</div>
+        <div id="shGpu" class="kpi-value">N/A</div>
+        <div class="kpi-sub">CUDA / MPS if active</div>
+    </div>
+</div>
+
+<div class="grid grid-2">
+    <div class="card">
+        <h2>Active Stream Queues</h2>
+        <div id="queueBox" class="kpi-sub">No active streams.</div>
+    </div>
+    <div class="card">
+        <h2>Module Status &amp; Diagnostics</h2>
+        <div id="diagBox" class="kpi-sub">Loading...</div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function refreshHealth() {
+    const [hRes, sRes] = await Promise.all([fetch("/health"), fetch("/api/status")]);
+    const h = await hRes.json();
+    const s = await sRes.json();
+
+    document.getElementById("shModel").innerHTML = h.model_loaded
+        ? '<span class="badge badge-ok">LOADED</span>'
+        : '<span class="badge badge-danger">UNAVAILABLE</span>';
+    document.getElementById("shDevice").innerText = `Device: ${h.device}`;
+    document.getElementById("shWorkers").innerText = String(s.streams.active_count);
+    document.getElementById("shRam").innerText = `${s.telemetry.rss_mb} MB`;
+    document.getElementById("shCpu").innerText = `CPU: ${s.telemetry.cpu_percent}%`;
+    document.getElementById("shGpu").innerText = s.telemetry.gpu_memory_mb !== null ? `${s.telemetry.gpu_memory_mb} MB` : "Unavailable";
+
+    const qBox = document.getElementById("queueBox");
+    if (s.streams.active_sessions.length > 0) {
+        qBox.innerHTML = s.streams.active_sessions.map((st) => `
+            <div class="mono" style="margin-bottom:8px;">
+                ${st.stream_id.slice(0, 10)} (${st.status}) — queue ${st.frame_queue_depth}/${st.frame_queue_max}, drops(f=${st.frame_drops}, e=${st.event_drops})
+            </div>
+        `).join("");
+    } else {
+        qBox.innerText = "No active streams.";
+    }
+
+    const dBox = document.getElementById("diagBox");
+    dBox.innerHTML = Object.entries(s.perception.modules).map(([name, info]) =>
+        `<div><strong>${name}</strong>: enabled=${info.enabled}, available=${info.available}${info.error ? " (" + info.error + ")" : ""}</div>`
+    ).join("");
+}
+refreshHealth();
+setInterval(refreshHealth, 3000);
+</script>
+{% endblock %}

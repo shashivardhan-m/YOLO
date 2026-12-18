@@ -1,182 +1,113 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <title>Autonomous Vehicle Navigation</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="csrf-token" content="{{ csrf_token }}">
+{% extends "_base.html" %}
+{% set active_page = "live" %}
 
-    <style>
-        body {
-            margin: 0;
-            background: #000;
-            font-family: Arial, sans-serif;
-            color: white;
-            text-align: center;
-            padding: 16px;
-            box-sizing: border-box;
-        }
+{% block title %}Live Detection — AutoNav AI{% endblock %}
 
-        h1 {
-            margin-top: 12px;
-            font-size: clamp(22px, 4vw, 32px);
-        }
+{% block content %}
+<div class="page-header">
+    <h1>Live Detection &amp; Observational Advisory</h1>
+    <p id="sourceSubtitle">Mode: initializing...</p>
+</div>
 
-        .notice {
-            font-size: 13px;
-            color: #b8c7ce;
-            margin: 6px auto 12px;
-            max-width: 900px;
-        }
+<div id="statusBanner" class="status-banner" role="status" aria-live="polite">
+    Ready to start stream.
+</div>
 
-        .status-banner {
-            margin: 12px auto;
-            padding: 10px 14px;
-            width: 90%;
-            max-width: 720px;
-            border-radius: 6px;
-            background: rgba(255, 255, 255, 0.08);
-            border: 1px solid rgba(255, 255, 255, 0.2);
-            font-size: 14px;
-            box-sizing: border-box;
-        }
-
-        .status-banner.error {
-            background: rgba(220, 53, 69, 0.25);
-            border-color: #f5c2c7;
-            color: #ffd6d9;
-        }
-
-        .status-banner.success {
-            background: rgba(40, 167, 69, 0.22);
-            border-color: #75b798;
-            color: #d1e7dd;
-        }
-
-        #videoFeed {
-            width: 95%;
-            max-width: 900px;
-            min-height: 220px;
-            background: #111;
-            border: 3px solid #00ffcc;
-            margin-top: 14px;
-            border-radius: 8px;
-            object-fit: contain;
-        }
-
-        .panel {
-            margin-top: 16px;
-            font-size: 18px;
-        }
-
-        .box {
-            margin: 10px auto;
-            padding: 12px;
-            width: 90%;
-            max-width: 720px;
-            border-radius: 6px;
-            background: rgba(255,255,255,0.1);
-            box-sizing: border-box;
-        }
-
-        .summary-text {
-            margin-top: 6px;
-            font-size: 14px;
-            color: #d9e2ec;
-        }
-
-        .controls {
-            display: flex;
-            flex-wrap: wrap;
-            justify-content: center;
-            gap: 10px;
-            margin-top: 12px;
-        }
-
-        button {
-            padding: 12px 25px;
-            font-size: 16px;
-            border: none;
-            border-radius: 6px;
-            cursor: pointer;
-        }
-
-        button:disabled {
-            opacity: 0.55;
-            cursor: not-allowed;
-        }
-
-        button:focus-visible {
-            outline: 3px solid #00ffcc;
-            outline-offset: 2px;
-        }
-
-        .start {
-            background: #28a745;
-            color: white;
-        }
-
-        .stop {
-            background: #dc3545;
-            color: white;
-        }
-
-        .home {
-            background: #007bff;
-            color: white;
-        }
-    </style>
-</head>
-<body>
-
-<main>
-    <h1>Autonomous Vehicle Navigation</h1>
-    <p class="notice">{{ simulation_notice }}</p>
-
-    <div id="statusBanner" class="status-banner" role="status" aria-live="polite">
-        Ready to start stream.
-    </div>
-
-    <img id="videoFeed" src="" alt="Live obstacle detection video stream">
-
-    <div class="panel">
-        <div class="box" aria-live="polite">
-            <strong>Detected Object:</strong>
-            <div id="labels">Waiting...</div>
+<div class="card" style="margin-bottom: 16px;">
+    <div class="controls-row" style="justify-content: space-between; margin-bottom: 12px;">
+        <div class="controls-row">
+            <button id="startBtn" type="button" class="btn btn-primary" onclick="start()">Start</button>
+            <button id="pauseBtn" type="button" class="btn btn-warn" onclick="pauseStream()" disabled>Pause</button>
+            <button id="resumeBtn" type="button" class="btn btn-secondary" onclick="resumeStream()" disabled>Resume</button>
+            <button id="stopBtn" type="button" class="btn btn-danger" onclick="stop()" disabled>Stop</button>
+            <button id="exportBtn" type="button" class="btn btn-secondary" onclick="exportAnalysis()" disabled>Export JSON</button>
+            <button id="homeBtn" type="button" class="btn btn-secondary" onclick="goHome()">Return to Home</button>
         </div>
-
-        <div class="box" aria-live="polite">
-            <strong>Observational Advisory:</strong>
-            <div id="navigation">Waiting...</div>
-            <div id="advisorySummary" class="summary-text"></div>
+        <div class="controls-row">
+            <label class="toggle-row" style="padding: 6px 10px; font-size: 13px;">
+                <input id="segOverlayToggle" type="checkbox" checked> Segmentation Overlay
+            </label>
+            <label class="toggle-row" style="padding: 6px 10px; font-size: 13px;">
+                <input id="depthInsetToggle" type="checkbox"> Depth Inset
+            </label>
         </div>
     </div>
 
-    <div class="controls">
-        <button id="startBtn" type="button" class="start" onclick="start()">Start</button>
-        <button id="stopBtn" type="button" class="stop" onclick="stop()" disabled>Stop</button>
-        <button id="homeBtn" type="button" class="home" onclick="goHome()">Return to Home</button>
+    <div class="video-stage">
+        <img id="videoFeed" src="" alt="Live obstacle detection video stream">
     </div>
-</main>
+</div>
 
+<div class="grid grid-2" style="margin-bottom: 16px;">
+    <div class="card" aria-live="polite">
+        <h2>Observational Advisory</h2>
+        <div id="navigation" class="kpi-value" style="font-size: 20px;">Waiting...</div>
+        <div id="advisorySummary" class="kpi-sub" style="margin-top: 8px;"></div>
+        <div id="uncertaintyRow" class="kpi-sub mono" style="margin-top: 8px;">Uncertainty: --</div>
+    </div>
+
+    <div class="card" aria-live="polite">
+        <h2>Detected Objects &amp; Frame Metrics</h2>
+        <div id="labels" class="mono" style="margin-bottom: 10px;">Waiting...</div>
+        <div id="metricsRow" class="kpi-sub mono">FPS: -- | Mean Inference: -- ms | P95: -- ms</div>
+        <div class="table-wrap" style="margin-top: 10px;">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Class</th>
+                        <th>Track</th>
+                        <th>Conf</th>
+                        <th>Signal</th>
+                        <th>Rel. Depth</th>
+                    </tr>
+                </thead>
+                <tbody id="detectionsTableBody">
+                    <tr><td colspan="5" class="kpi-sub">No active detections.</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <h2>Detection History</h2>
+    <div id="historyLog" class="history-log">Waiting for observations...</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
 <script>
 let eventSource = null;
 let activeStreamId = null;
+let lastCompletedStreamId = null;
 let activeStartController = null;
 let streamGeneration = 0;
 let isStarting = false;
 let isRunning = false;
+let isPaused = false;
 
 const params = new URLSearchParams(window.location.search);
 const sourceType = params.get("source") || "live";
 const filename = params.get("filename") || "";
 
+document.getElementById("sourceSubtitle").innerText =
+    sourceType === "uploaded" && filename
+        ? `Mode: Uploaded Video (${filename})`
+        : "Mode: Live Camera Stream";
+
 const startBtn = document.getElementById("startBtn");
+const pauseBtn = document.getElementById("pauseBtn");
+const resumeBtn = document.getElementById("resumeBtn");
 const stopBtn = document.getElementById("stopBtn");
+const exportBtn = document.getElementById("exportBtn");
 const videoFeed = document.getElementById("videoFeed");
 const labelsEl = document.getElementById("labels");
 const navEl = document.getElementById("navigation");
 const advisorySummaryEl = document.getElementById("advisorySummary");
+const uncertaintyRowEl = document.getElementById("uncertaintyRow");
+const metricsRowEl = document.getElementById("metricsRow");
+const detectionsTableBody = document.getElementById("detectionsTableBody");
+const historyLog = document.getElementById("historyLog");
 const statusBanner = document.getElementById("statusBanner");
 
 function getCsrfToken() {
@@ -193,13 +124,20 @@ function resetObservationDisplay() {
     labelsEl.innerText = "Waiting...";
     navEl.innerText = "Waiting...";
     advisorySummaryEl.innerText = "";
+    uncertaintyRowEl.innerText = "Uncertainty: --";
+    metricsRowEl.innerText = "FPS: -- | Mean Inference: -- ms | P95: -- ms";
+    detectionsTableBody.innerHTML = '<tr><td colspan="5" class="kpi-sub">No active detections.</td></tr>';
 }
 
-function updateControls(running, starting) {
+function updateControls(running, starting, paused = false) {
     isRunning = running;
     isStarting = starting;
+    isPaused = paused;
     startBtn.disabled = running || starting;
     stopBtn.disabled = !running && !starting;
+    pauseBtn.disabled = !running || paused;
+    resumeBtn.disabled = !running || !paused;
+    exportBtn.disabled = !(activeStreamId || lastCompletedStreamId);
 }
 
 function closeEventStream() {
@@ -239,14 +177,17 @@ async function start() {
     }
     activeStartController = new AbortController();
 
-    updateControls(false, true);
+    updateControls(false, true, false);
     resetObservationDisplay();
+    historyLog.innerText = "";
     closeEventStream();
     setStatus("Starting video stream...");
 
     const body = new URLSearchParams({
         source: sourceType,
-        filename: filename
+        filename: filename,
+        show_segmentation_overlay: document.getElementById("segOverlayToggle").checked ? "true" : "false",
+        show_depth_inset: document.getElementById("depthInsetToggle").checked ? "true" : "false"
     });
 
     try {
@@ -267,7 +208,6 @@ async function start() {
             data = {};
         }
 
-        // If Stop or another navigation invalidated this pending request, clean up server stream
         if (myGeneration !== streamGeneration) {
             if (response.ok && data.stream_id) {
                 await stopRemoteStream(data.stream_id);
@@ -278,12 +218,13 @@ async function start() {
         if (!response.ok || !data.ok || !data.stream_id) {
             const errorMsg = data.error || `Failed to start stream (HTTP ${response.status}).`;
             setStatus(errorMsg, "error");
-            updateControls(false, false);
+            updateControls(false, false, false);
             return;
         }
 
         activeStreamId = data.stream_id;
-        updateControls(true, false);
+        lastCompletedStreamId = data.stream_id;
+        updateControls(true, false, false);
         setStatus("Stream active.", "success");
 
         const encodedId = encodeURIComponent(activeStreamId);
@@ -297,11 +238,43 @@ async function start() {
             return;
         }
         setStatus("Network error while starting stream.", "error");
-        updateControls(false, false);
+        updateControls(false, false, false);
     } finally {
         if (myGeneration === streamGeneration) {
             activeStartController = null;
         }
+    }
+}
+
+async function pauseStream() {
+    if (!activeStreamId) return;
+    const res = await fetch("/pause_stream", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": getCsrfToken()
+        },
+        body: JSON.stringify({ stream_id: activeStreamId })
+    });
+    if (res.ok) {
+        updateControls(true, false, true);
+        setStatus("Stream paused.");
+    }
+}
+
+async function resumeStream() {
+    if (!activeStreamId) return;
+    const res = await fetch("/resume_stream", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": getCsrfToken()
+        },
+        body: JSON.stringify({ stream_id: activeStreamId })
+    });
+    if (res.ok) {
+        updateControls(true, false, false);
+        setStatus("Stream active.", "success");
     }
 }
 
@@ -328,6 +301,15 @@ function connectEventsStream(encodedStreamId, expectedGeneration) {
         if (payload.advisory) {
             navEl.innerText = payload.advisory.state || "INSUFFICIENT_INFORMATION";
             advisorySummaryEl.innerText = payload.advisory.summary || "";
+            if (payload.advisory.uncertainty) {
+                const u = payload.advisory.uncertainty;
+                uncertaintyRowEl.innerText = `Uncertainty: ${u.level.toUpperCase()} (${u.score}) — ${(u.reasons || []).join(" ")}`;
+            }
+        }
+
+        if (payload.metrics) {
+            const m = payload.metrics;
+            metricsRowEl.innerText = `FPS: ${m.inference_fps ?? "--"} | Mean: ${m.mean_inference_ms ?? "--"} ms | P95: ${m.p95_inference_ms ?? "--"} ms`;
         }
 
         if (Array.isArray(payload.labels)) {
@@ -336,7 +318,26 @@ function connectEventsStream(encodedStreamId, expectedGeneration) {
                 : "No configured road objects detected";
         }
 
-        if (payload.event_type === "end") {
+        if (Array.isArray(payload.detections)) {
+            if (payload.detections.length === 0) {
+                detectionsTableBody.innerHTML = '<tr><td colspan="5" class="kpi-sub">No configured objects in frame.</td></tr>';
+            } else {
+                detectionsTableBody.innerHTML = payload.detections.map((d) => `
+                    <tr>
+                        <td>${d.label}</td>
+                        <td class="mono">${d.track_id !== undefined ? "#" + d.track_id : "--"}</td>
+                        <td class="mono">${Number(d.confidence).toFixed(2)}</td>
+                        <td class="mono">${d.signal_state || "--"}</td>
+                        <td class="mono">${d.relative_depth !== undefined ? d.relative_depth : "--"}</td>
+                    </tr>
+                `).join("");
+            }
+        }
+
+        if (payload.event_type === "observation") {
+            const line = `[frame ${payload.frame_id}] ${payload.advisory?.state || ""} | ${(payload.labels || []).join(", ") || "none"}\n`;
+            historyLog.textContent = (line + historyLog.textContent).slice(0, 4000);
+        } else if (payload.event_type === "end") {
             setStatus(payload.message || "Video playback completed.", "success");
             finalizeLocalStream(false);
         } else if (payload.event_type === "error") {
@@ -370,7 +371,7 @@ function finalizeLocalStream(clearDisplay = true) {
     closeEventStream();
     videoFeed.src = "";
     activeStreamId = null;
-    updateControls(false, false);
+    updateControls(false, false, false);
     if (clearDisplay) {
         resetObservationDisplay();
     }
@@ -397,6 +398,12 @@ async function stop() {
         return;
     }
     setStatus("Stream stopped.");
+}
+
+async function exportAnalysis() {
+    const sid = activeStreamId || lastCompletedStreamId;
+    if (!sid) return;
+    window.location.href = `/api/session/${encodeURIComponent(sid)}/export`;
 }
 
 function stopOnLeave() {
@@ -435,6 +442,4 @@ function goHome() {
     window.location.href = "{{ url_for('index') }}";
 }
 </script>
-
-</body>
-</html>
+{% endblock %}

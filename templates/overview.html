@@ -1,0 +1,129 @@
+{% extends "_base.html" %}
+{% set active_page = "overview" %}
+
+{% block title %}Overview — AutoNav AI{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>System Overview</h1>
+    <p>Real-time road perception, multi-object tracking, and uncertainty-aware observational hazard assessment.</p>
+</div>
+
+<div class="grid grid-4" style="margin-bottom: 18px;">
+    <div class="card">
+        <div class="kpi-label">System Status</div>
+        <div id="ovStatus" class="kpi-value">Loading...</div>
+        <div id="ovNotice" class="kpi-sub">Simulation-only</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Active Detector</div>
+        <div id="ovModel" class="kpi-value">--</div>
+        <div id="ovDevice" class="kpi-sub">Device: --</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Inference Throughput</div>
+        <div id="ovThroughput" class="kpi-value">Idle</div>
+        <div id="ovSessions" class="kpi-sub">Active streams: 0</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Memory / CPU</div>
+        <div id="ovMemory" class="kpi-value">-- MB</div>
+        <div id="ovCpu" class="kpi-sub">CPU: --%</div>
+    </div>
+</div>
+
+<div class="grid grid-2" style="margin-bottom: 18px;">
+    <div class="card">
+        <h2>Quick Actions</h2>
+        <p class="kpi-sub" style="margin-bottom: 14px;">Launch live camera perception or upload a road video for frame-by-frame hazard analysis.</p>
+        <div class="controls-row">
+            <a class="btn btn-primary" href="{{ url_for('live_navigation') }}">Start Live Detection</a>
+            <a class="btn btn-secondary" href="{{ url_for('upload_navigation') }}">Analyze Road Video</a>
+            <a class="btn btn-secondary" href="{{ url_for('navigation_menu') }}">Input Mode Menu</a>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>Perception Modules</h2>
+        <div id="moduleBadges" class="controls-row">
+            <span class="badge badge-muted">Loading...</span>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <h2>Recent Stream Sessions</h2>
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Stream ID</th>
+                    <th>Source</th>
+                    <th>Status</th>
+                    <th>Started</th>
+                </tr>
+            </thead>
+            <tbody id="recentSessionsBody">
+                <tr><td colspan="4" class="kpi-sub">No recent sessions recorded in this server process.</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function refreshOverview() {
+    try {
+        const res = await fetch("/api/status");
+        if (!res.ok) return;
+        const data = await res.json();
+        const det = data.perception.detector;
+        const tel = data.telemetry;
+        const streams = data.streams;
+
+        document.getElementById("ovStatus").innerHTML = det.loaded
+            ? '<span class="badge badge-ok">ONLINE</span>'
+            : '<span class="badge badge-danger">MODEL UNAVAILABLE</span>';
+        document.getElementById("ovModel").innerText = det.variant || "yolov8n";
+        document.getElementById("ovDevice").innerText = `Device: ${det.device || "--"} | imgsz: ${det.imgsz}`;
+        document.getElementById("ovMemory").innerText = `${tel.rss_mb} MB`;
+        document.getElementById("ovCpu").innerText = `CPU: ${tel.cpu_percent}%` + (tel.gpu_memory_mb !== null ? ` | GPU: ${tel.gpu_memory_mb} MB` : "");
+        document.getElementById("ovSessions").innerText = `Active streams: ${streams.active_count}`;
+
+        if (streams.active_sessions.length > 0 && streams.active_sessions[0].pipeline.inference_fps) {
+            document.getElementById("ovThroughput").innerText = `${streams.active_sessions[0].pipeline.inference_fps} FPS`;
+        } else {
+            document.getElementById("ovThroughput").innerText = "Idle";
+        }
+
+        const modBox = document.getElementById("moduleBadges");
+        modBox.innerHTML = "";
+        Object.entries(data.perception.modules).forEach(([name, info]) => {
+            const span = document.createElement("span");
+            const cls = info.enabled ? (info.available ? "badge-ok" : "badge-warn") : "badge-muted";
+            const stateText = info.enabled ? (info.available ? "ON" : "UNAVAILABLE") : "OFF";
+            span.className = `badge ${cls}`;
+            span.innerText = `${name}: ${stateText}`;
+            modBox.appendChild(span);
+        });
+
+        const tbody = document.getElementById("recentSessionsBody");
+        if (streams.recent_sessions.length > 0) {
+            tbody.innerHTML = streams.recent_sessions.map((s) => `
+                <tr>
+                    <td class="mono">${s.stream_id.slice(0, 12)}...</td>
+                    <td>${s.source_type}</td>
+                    <td><span class="badge badge-muted">${s.status}</span></td>
+                    <td>${new Date(s.created_at * 1000).toLocaleTimeString()}</td>
+                </tr>
+            `).join("");
+        }
+    } catch (_err) {
+        document.getElementById("ovStatus").innerText = "Error";
+    }
+}
+refreshOverview();
+setInterval(refreshOverview, 4000);
+</script>
+{% endblock %}

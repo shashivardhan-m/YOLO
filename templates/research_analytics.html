@@ -1,0 +1,119 @@
+{% extends "_base.html" %}
+{% set active_page = "research" %}
+
+{% block title %}Research Analytics — AutoNav AI{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>Research Analytics, Ablation &amp; Robustness</h1>
+    <p>Empirical ablation studies, synthetic perturbation stress testing, and blocked-ground-truth tracking.</p>
+</div>
+
+<div class="grid grid-2" style="margin-bottom: 16px;">
+    <div class="card">
+        <h2>Ablation Study Results</h2>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Configuration</th>
+                        <th>Conf</th>
+                        <th>Track</th>
+                        <th>Filter</th>
+                        <th>Flickers</th>
+                        <th>Stability</th>
+                    </tr>
+                </thead>
+                <tbody id="ablationBody">
+                    <tr><td colspan="6" class="kpi-sub">Loading...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>Ablation Visualization</h2>
+        <img class="figure-img" src="/reports/figures/ablation_study.png" alt="Ablation study chart" onerror="this.style.display='none'">
+    </div>
+</div>
+
+<div class="grid grid-2" style="margin-bottom: 16px;">
+    <div class="card">
+        <h2>Robustness Evaluation</h2>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Condition</th>
+                        <th>Source Type</th>
+                        <th>Detections</th>
+                        <th>Retention</th>
+                        <th>Mean Conf</th>
+                    </tr>
+                </thead>
+                <tbody id="robustnessBody">
+                    <tr><td colspan="5" class="kpi-sub">Loading...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>Robustness Visualization</h2>
+        <img class="figure-img" src="/reports/figures/robustness_evaluation.png" alt="Robustness chart" onerror="this.style.display='none'">
+    </div>
+</div>
+
+<div class="card">
+    <h2>Confusion Matrix, PR Curves &amp; Blocked External Evaluations</h2>
+    <div id="blockedStatusBox" class="kpi-sub">Checking status...</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadResearchAnalytics() {
+    const res = await fetch("/api/reports");
+    if (!res.ok) return;
+    const data = await res.json();
+    const rep = data.reports;
+
+    const ablBody = document.getElementById("ablationBody");
+    ablBody.innerHTML = rep.ablation_results.length
+        ? rep.ablation_results.map((r) => `
+            <tr>
+                <td class="mono">${r.configuration}</td>
+                <td class="mono">${r.conf_threshold}</td>
+                <td>${r.tracking_enabled}</td>
+                <td>${r.temporal_filter_enabled}</td>
+                <td class="mono">${r.alert_flicker_count}</td>
+                <td class="mono">${r.alert_stability}</td>
+            </tr>
+        `).join("")
+        : '<tr><td colspan="6" class="kpi-sub">Unavailable.</td></tr>';
+
+    const robBody = document.getElementById("robustnessBody");
+    robBody.innerHTML = rep.robustness_results.length
+        ? rep.robustness_results.map((r) => `
+            <tr>
+                <td>${r.condition}</td>
+                <td class="mono">${r.source_type}</td>
+                <td class="mono">${r.total_detections}</td>
+                <td class="mono">${r.detection_retention_ratio}</td>
+                <td class="mono">${r.mean_confidence}</td>
+            </tr>
+        `).join("")
+        : '<tr><td colspan="5" class="kpi-sub">Unavailable.</td></tr>';
+
+    const box = document.getElementById("blockedStatusBox");
+    if (rep.blocked_manifest && rep.blocked_manifest.blocked_items) {
+        box.innerHTML = "<ul>" + rep.blocked_manifest.blocked_items.map((b) =>
+            `<li><strong>${b.item}</strong> — <span class="badge ${b.status === "EXECUTED" ? "badge-ok" : "badge-warn"}">${b.status}</span>: ${b.reason}</li>`
+        ).join("") + "</ul>";
+    } else {
+        box.innerText = "Confusion matrix and PR curves require annotated ground-truth labels (unavailable).";
+    }
+}
+loadResearchAnalytics();
+</script>
+{% endblock %}

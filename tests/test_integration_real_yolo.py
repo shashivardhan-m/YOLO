@@ -108,3 +108,30 @@ def test_real_yolov8n_inference_on_sample_video_frames() -> None:
     assert frames_checked > 0
     assert total_detections > 0
     assert observed_labels.issubset(set(cfg.allowed_classes))
+
+
+@pytest.mark.integration
+def test_real_midas_depth_estimator_on_sample_frame() -> None:
+    if not SAMPLE_VIDEO.exists():
+        pytest.skip("input.mp4 missing.")
+
+    from autonav.perception.depth_estimator import MiDaSDepthEstimator, aggregate_object_depth
+
+    est = MiDaSDepthEstimator(device="cpu")
+    try:
+        est.load()
+    except RuntimeError as exc:
+        pytest.skip(f"MiDaS weights unavailable offline: {exc}")
+
+    cap = cv2.VideoCapture(str(SAMPLE_VIDEO))
+    ret, frame = cap.read()
+    cap.release()
+    assert ret and frame is not None
+
+    res = est.estimate(frame)
+    assert res.available is True
+    assert res.unit == "relative"
+    assert res.relative_depth_map is not None
+    assert res.relative_depth_map.shape == frame.shape[:2]
+    val = aggregate_object_depth((100, 100, 300, 300), res.relative_depth_map)
+    assert val is not None and 0.0 <= val <= 1.0

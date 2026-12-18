@@ -1,0 +1,93 @@
+{% extends "_base.html" %}
+{% set active_page = "models" %}
+
+{% block title %}Model Comparison — AutoNav AI{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>Model &amp; Pipeline Comparison</h1>
+    <p>Measured throughput, latency percentiles, resource usage, and detection/stability comparison from executed benchmarks.</p>
+</div>
+
+<div id="mcNotice" class="status-banner" style="display:none;"></div>
+
+<div class="card" style="margin-bottom: 16px;">
+    <h2>Benchmark Results</h2>
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Experiment</th>
+                    <th>Model</th>
+                    <th>Device</th>
+                    <th>Detections</th>
+                    <th>Tracks</th>
+                    <th>Inf FPS</th>
+                    <th>E2E FPS</th>
+                    <th>Mean Lat (ms)</th>
+                    <th>P95 (ms)</th>
+                    <th>RAM (MB)</th>
+                    <th>mAP50</th>
+                </tr>
+            </thead>
+            <tbody id="mcTableBody">
+                <tr><td colspan="11" class="kpi-sub">Loading experimental reports...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card">
+    <h2>Throughput &amp; Latency Visualization</h2>
+    <img id="mcFigure" class="figure-img" src="/reports/figures/model_comparison.png" alt="Model comparison chart" onerror="this.style.display='none'">
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadModelComparison() {
+    const res = await fetch("/api/reports");
+    if (!res.ok) return;
+    const data = await res.json();
+    const rep = data.reports;
+    const tbody = document.getElementById("mcTableBody");
+
+    if (!rep.available || !rep.model_comparison.length) {
+        tbody.innerHTML = '<tr><td colspan="11" class="kpi-sub">No benchmark reports found. Run scripts/run_experiments.py to generate measurements.</td></tr>';
+        return;
+    }
+
+    const perfByKey = {};
+    (rep.performance_metrics || []).forEach((p) => { perfByKey[p.key] = p; });
+
+    tbody.innerHTML = rep.model_comparison.map((row) => {
+        const perf = perfByKey[row.key] || {};
+        return `
+            <tr>
+                <td>${row.experiment}</td>
+                <td class="mono">${row.model}</td>
+                <td class="mono">${row.device}</td>
+                <td class="mono">${row.total_detections}</td>
+                <td class="mono">${row.unique_track_ids}</td>
+                <td class="mono">${row.inference_fps}</td>
+                <td class="mono">${row.end_to_end_fps}</td>
+                <td class="mono">${row.mean_inference_ms}</td>
+                <td class="mono">${perf.p95_inference_ms || "--"}</td>
+                <td class="mono">${perf.ram_mb || "--"}</td>
+                <td><span class="badge badge-warn">Unavailable (No GT)</span></td>
+            </tr>
+        `;
+    }).join("");
+
+    if (rep.blocked_manifest && rep.blocked_manifest.blocked_items) {
+        const blocked = rep.blocked_manifest.blocked_items.filter((b) => b.status === "BLOCKED");
+        if (blocked.length) {
+            const notice = document.getElementById("mcNotice");
+            notice.style.display = "block";
+            notice.innerText = "Unavailable metrics note: " + blocked.map((b) => `${b.item}: ${b.reason}`).join(" | ");
+        }
+    }
+}
+loadModelComparison();
+</script>
+{% endblock %}

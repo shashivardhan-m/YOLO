@@ -1,0 +1,53 @@
+services:
+  autonav:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: autonav-ai
+    ports:
+      - "5000:5000"
+    env_file:
+      - .env
+    environment:
+      - AUTONAV_HOST=0.0.0.0
+      - AUTONAV_PORT=5000
+      - AUTONAV_DEVICE=cpu
+      # Live webcams are disabled inside containers by default; mount /dev/video0 on Linux if required.
+      - AUTONAV_ALLOW_LIVE_CAMERA=false
+    volumes:
+      - ./models:/app/models
+      - ./uploads:/app/uploads
+      - ./reports:/app/reports
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  autonav-gpu:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["gpu"]
+    ports:
+      - "5000:5000"
+    env_file:
+      - .env
+    environment:
+      - AUTONAV_HOST=0.0.0.0
+      - AUTONAV_PORT=5000
+      - AUTONAV_DEVICE=cuda
+      - AUTONAV_ALLOW_LIVE_CAMERA=false
+    volumes:
+      - ./models:/app/models
+      - ./uploads:/app/uploads
+      - ./reports:/app/reports
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped

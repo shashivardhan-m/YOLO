@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>{% block title %}AutoNav AI — Road Perception &amp; Hazard Assessment{% endblock %}</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}">
+    {% block head_extra %}{% endblock %}
+</head>
+<body>
+<div class="layout">
+    <aside class="sidebar" aria-label="Primary Navigation">
+        <div class="brand">
+            <div class="brand-title">AutoNav AI</div>
+            <div class="brand-sub">Perception &amp; Research Console</div>
+        </div>
+        <a class="nav-link {% if active_page == 'overview' %}active{% endif %}" href="{{ url_for('overview_page') }}">Overview</a>
+        <a class="nav-link {% if active_page == 'live' %}active{% endif %}" href="{{ url_for('live_navigation') }}">Live Detection</a>
+        <a class="nav-link {% if active_page == 'upload' %}active{% endif %}" href="{{ url_for('upload_navigation') }}">Video Analysis</a>
+        <a class="nav-link {% if active_page == 'models' %}active{% endif %}" href="{{ url_for('model_comparison_page') }}">Model Comparison</a>
+        <a class="nav-link {% if active_page == 'research' %}active{% endif %}" href="{{ url_for('research_analytics_page') }}">Research Analytics</a>
+        <a class="nav-link {% if active_page == 'settings' %}active{% endif %}" href="{{ url_for('settings_page') }}">Settings</a>
+        <a class="nav-link {% if active_page == 'health' %}active{% endif %}" href="{{ url_for('system_health_page') }}">System Health</a>
+    </aside>
+
+    <div class="main-wrap">
+        <header class="topbar">
+            <span class="kpi-label">YOLO Road Perception Platform</span>
+            <span class="sim-pill">{{ simulation_notice }}</span>
+        </header>
+        <main class="content">
+            {% block content %}{% endblock %}
+        </main>
+    </div>
+</div>
+{% block scripts %}{% endblock %}
+</body>
+</html>

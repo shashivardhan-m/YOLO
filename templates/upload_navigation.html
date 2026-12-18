@@ -1,103 +1,133 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <title>Upload Navigation Video</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <style>
-        body {
-            font-family: Arial, sans-serif;
-            background: #222;
-            color: white;
-            text-align: center;
-            margin: 0;
-            padding: 60px 16px;
-        }
-        main {
-            max-width: 520px;
-            margin: 0 auto;
-        }
-        .alert {
-            margin: 16px auto;
-            padding: 12px 16px;
-            border-radius: 6px;
-            background: rgba(220, 53, 69, 0.25);
-            border: 1px solid #f5c2c7;
-            color: #ffd6d9;
-            font-size: 15px;
-        }
-        .field-group {
-            margin: 20px 0;
-        }
-        label {
-            display: block;
-            margin-bottom: 8px;
-            font-size: 15px;
-        }
-        input, button {
-            padding: 12px;
-            font-size: 16px;
-            margin: 10px;
-            max-width: 100%;
-            box-sizing: border-box;
-        }
-        button {
-            background: #007bff;
-            border: none;
-            color: white;
-            border-radius: 6px;
-            cursor: pointer;
-        }
-        button:hover,
-        button:focus-visible {
-            background: #3399ff;
-            outline: 3px solid #00ffcc;
-            outline-offset: 2px;
-        }
-        .home {
-            background: #28a745;
-        }
-        .home:hover,
-        .home:focus-visible {
-            background: #3ecf6d;
-        }
-        .hint {
-            font-size: 13px;
-            color: #cccccc;
-        }
-    </style>
-</head>
-<body>
-    <main>
-        <h1>Upload Road Video</h1>
-        <p class="hint">Allowed formats: MP4, AVI, MOV, MKV. {{ simulation_notice }}</p>
+{% extends "_base.html" %}
+{% set active_page = "upload" %}
 
-        {% with messages = get_flashed_messages() %}
-            {% if messages %}
-                <div class="alert" role="alert" aria-live="assertive">
-                    {% for message in messages %}
-                        <div>{{ message }}</div>
-                    {% endfor %}
-                </div>
-            {% endif %}
-        {% endwith %}
+{% block title %}Video Analysis — AutoNav AI{% endblock %}
 
-        <form method="POST" enctype="multipart/form-data">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <div class="field-group">
-                <label for="video_file">Select a road video file</label>
-                <input id="video_file" type="file" name="video_file" accept=".mp4,.avi,.mov,.mkv,video/*" required>
+{% block content %}
+<div class="page-header">
+    <h1>Video Analysis &amp; Upload</h1>
+    <p>Upload MP4, AVI, MOV, or MKV road footage with container signature, resolution, and duration verification.</p>
+</div>
+
+{% with messages = get_flashed_messages() %}
+    {% if messages %}
+        <div class="status-banner error" role="alert" aria-live="assertive">
+            {% for message in messages %}
+                <div>{{ message }}</div>
+            {% endfor %}
+        </div>
+    {% endif %}
+{% endwith %}
+
+<div id="uploadAlert" class="status-banner" role="status" aria-live="polite" style="display:none;"></div>
+
+<div class="card">
+    <h2>Upload Road Video</h2>
+    <form id="uploadForm" method="POST" enctype="multipart/form-data">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div id="dropzone" class="dropzone">
+            <label for="video_file" style="font-weight:600; display:block; margin-bottom:10px;">
+                Drag &amp; drop a road video here, or choose a file
+            </label>
+            <input id="video_file" type="file" name="video_file" accept=".mp4,.avi,.mov,.mkv,video/*" required>
+            <div class="kpi-sub" style="margin-top:8px;">Allowed formats: MP4, AVI, MOV, MKV. Session-isolated UUID storage.</div>
+            <div id="progressWrap" class="progress-bar-wrap" style="display:none;">
+                <div id="progressFill" class="progress-bar-fill"></div>
             </div>
-            <button type="submit">Upload &amp; Start</button>
-        </form>
+        </div>
+        <div class="controls-row" style="margin-top: 16px;">
+            <button id="uploadSubmitBtn" type="submit" class="btn btn-primary">Upload &amp; Analyze</button>
+            <button type="button" class="btn btn-secondary" onclick="goHome()">Return to Home</button>
+        </div>
+    </form>
+</div>
+{% endblock %}
 
-        <button type="button" class="home" onclick="goHome()">Return to Home</button>
-    </main>
+{% block scripts %}
+<script>
+const form = document.getElementById("uploadForm");
+const fileInput = document.getElementById("video_file");
+const dropzone = document.getElementById("dropzone");
+const progressWrap = document.getElementById("progressWrap");
+const progressFill = document.getElementById("progressFill");
+const uploadAlert = document.getElementById("uploadAlert");
+const submitBtn = document.getElementById("uploadSubmitBtn");
 
-    <script>
-        function goHome() {
-            window.location.href = "{{ url_for('index') }}";
+function showAlert(msg, isError = false) {
+    uploadAlert.style.display = "block";
+    uploadAlert.className = isError ? "status-banner error" : "status-banner success";
+    uploadAlert.innerText = msg;
+}
+
+dropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dropzone.classList.add("dragover");
+});
+dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+dropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("dragover");
+    if (e.dataTransfer && e.dataTransfer.files.length > 0) {
+        fileInput.files = e.dataTransfer.files;
+    }
+});
+
+form.addEventListener("submit", (e) => {
+    if (!window.XMLHttpRequest || !fileInput.files || fileInput.files.length === 0) {
+        return;
+    }
+    e.preventDefault();
+    submitBtn.disabled = true;
+    progressWrap.style.display = "block";
+    progressFill.style.width = "0%";
+    showAlert("Uploading and validating video...", false);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "{{ url_for('upload_navigation') }}", true);
+    xhr.setRequestHeader("X-Requested-With", "XMLHttpRequest");
+    xhr.setRequestHeader("Accept", "application/json");
+    const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+    if (csrfMeta) {
+        xhr.setRequestHeader("X-CSRF-Token", csrfMeta.getAttribute("content"));
+    }
+
+    xhr.upload.onprogress = (evt) => {
+        if (evt.lengthComputable) {
+            const pct = Math.round((evt.loaded / evt.total) * 100);
+            progressFill.style.width = `${pct}%`;
         }
-    </script>
-</body>
-</html>
+    };
+
+    xhr.onload = () => {
+        submitBtn.disabled = false;
+        let data = {};
+        try {
+            data = JSON.parse(xhr.responseText);
+        } catch (_err) {
+            data = {};
+        }
+        if (xhr.status >= 200 && xhr.status < 300 && data.ok && data.redirect_url) {
+            const meta = data.metadata || {};
+            showAlert(
+                `Validated ${meta.width || "?"}x${meta.height || "?"} (${(meta.duration_sec || 0).toFixed(1)}s). Opening analyzer...`,
+                false
+            );
+            window.location.href = data.redirect_url;
+        } else {
+            showAlert(data.error || `Upload rejected (HTTP ${xhr.status}).`, true);
+        }
+    };
+
+    xhr.onerror = () => {
+        submitBtn.disabled = false;
+        showAlert("Network error while uploading video.", true);
+    };
+
+    xhr.send(new FormData(form));
+});
+
+function goHome() {
+    window.location.href = "{{ url_for('index') }}";
+}
+</script>
+{% endblock %}
