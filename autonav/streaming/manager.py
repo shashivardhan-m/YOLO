@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 import cv2
-import numpy as np
 
 from autonav.config import AppConfig
 from autonav.perception.depth_estimator import BaseDepthEstimator
@@ -33,8 +32,8 @@ class StreamSessionManager:
         segmenter_provider: Callable[[], BaseRoadSegmenter | None] | None = None,
         depth_provider: Callable[[], BaseDepthEstimator | None] | None = None,
         signal_classifier: TrafficSignalClassifier | None = None,
-        capture_factory: Callable[[str | int], Any] = cv2.VideoCapture,
-        jpeg_encoder: Callable[[str, np.ndarray, list[int]], tuple[bool, Any]] = cv2.imencode,
+        capture_factory: Callable[..., Any] = cv2.VideoCapture,
+        jpeg_encoder: Callable[..., tuple[bool, Any]] = cv2.imencode,
     ) -> None:
         self.config = config
         self.detector = detector
