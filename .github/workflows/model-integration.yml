@@ -24,4 +24,4 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Run real YOLOv8n and sample video integration tests
-        run: pytest -m integration -v
+        run: python -m pytest -m integration -v
