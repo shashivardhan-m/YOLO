@@ -10,6 +10,7 @@ __pycache__/
 # Testing & linting caches
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
 .coverage
 coverage.xml
 htmlcov/
@@ -25,5 +26,7 @@ uploads/*
 
 # OS / IDE metadata
 .DS_Store
+._*
+__MACOSX/
 .vscode/
 .idea/

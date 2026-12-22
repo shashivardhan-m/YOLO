@@ -17,10 +17,6 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_YOLO_VARIANTS: frozenset[str] = frozenset(
-    {"yolov8n", "yolov8s", "yolov8m", "yolo11n", "yolo11s", "custom"}
-)
-
 
 class ModelLoadError(RuntimeError):
     """Raised when a model file is missing, untrusted, corrupted, or incompatible."""

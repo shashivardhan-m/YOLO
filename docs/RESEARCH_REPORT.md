@@ -29,7 +29,7 @@ Frame perception proceeds through `FramePerceptionPipeline`:
 The system is organized into `autonav/{api,perception,advisory,streaming,evaluation,services,utils}` with a Flask app factory (`create_app`), YAML/environment `AppConfig`, isolated `StreamSessionManager` producer threads, bounded queues, and a 7-page dark research dashboard.
 
 ## 8. Dataset Description
-Ingestion and validation parsers in `autonav/evaluation/datasets.py` support COCO, KITTI, and BDD100K annotations with unified class mapping, perceptual `dHash` duplicate frame detection, and strict `scene_id`-level splitting to prevent train/validation leakage. Local evaluation used unlabeled sample `.mp4` footage (`input.mp4`, 1280x720 @ 30 fps) because external ground-truth datasets were not stored in the workspace.
+Ingestion and validation parsers in `autonav/evaluation/datasets.py` support COCO, KITTI, and BDD100K annotations with unified class mapping, perceptual `dHash` duplicate frame detection, and strict `scene_id`-level splitting to prevent train/validation leakage. Local evaluation used unlabeled sample `.mp4` footage (`data/samples/input.mp4`, 1280x720 @ 30 fps) because external ground-truth datasets were not stored in the workspace.
 
 ## 9. Experimental Setup
 - **Hardware & Software:** Apple Silicon `macOS-27.2.1-arm64`, Python `3.13.5`, PyTorch `2.9.1`, Ultralytics `8.4.247`, OpenCV `4.11.0`, CPU execution for controlled cross-experiment comparison.

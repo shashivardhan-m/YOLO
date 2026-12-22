@@ -89,7 +89,6 @@ class SegFormerRoadSegmenter:
                 raise RuntimeError(f"Failed to load segmentation backend: {exc}") from exc
 
         try:
-            import torch
             from transformers import AutoImageProcessor, SegformerForSemanticSegmentation
 
             self._processor = AutoImageProcessor.from_pretrained(
@@ -107,7 +106,6 @@ class SegFormerRoadSegmenter:
                 self.model_id,
                 self.device,
             )
-            _ = torch  # keep explicit import check
         except Exception as exc:
             self._load_error = str(exc)
             self._model = None

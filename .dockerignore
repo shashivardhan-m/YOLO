@@ -13,5 +13,7 @@ htmlcov
 uploads/*
 !uploads/.gitkeep
 *.mp4
-!input.mp4
+!data/samples/input.mp4
 .DS_Store
+._*
+__MACOSX

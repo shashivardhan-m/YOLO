@@ -51,4 +51,4 @@ autonav/
 3. Only the producer thread opens, reads from, and releases `cv2.VideoCapture` (eliminating double-release races).
 4. `FramePerceptionPipeline` runs detection, optional ByteTrack tracking, optional road segmentation, optional monocular depth, traffic signal classification, and uncertainty-aware advisory evaluation.
 5. Encoded JPEGs are placed in a bounded `_frame_queue` (`drop-oldest`), while synchronized `StreamEvent` objects (`frame_id`, `timestamp`, `detections`, `advisory`, `metrics`) are broadcast to per-subscriber `SubscriberChannel` buffers (`deque(maxlen=...)` + `threading.Condition`) that preserve terminal events even at `maxsize=1`.
-6. Legacy shims (`autonav/detector.py`, `autonav/security.py`, `autonav/logging_config.py`) preserve Phase 1 import compatibility; `final.py` remains the canonical entry point.
+6. Legacy shims (`autonav/detector.py`, `autonav/security.py`) preserve Phase 1 import compatibility; `final.py` remains the canonical entry point.

@@ -169,6 +169,37 @@ def report_figure(filename: str) -> Response:
     return send_from_directory(fig_dir, resolved.name)
 
 
+def _upload_error_response(message: str, code: str, status: int) -> Any:
+    if request.accept_mimetypes.best == "application/json":
+        return jsonify(safe_error_payload(message, code)), status
+    flash(message)
+    return render_template("upload_navigation.html"), status
+
+
+def _extract_stream_id() -> str | None:
+    payload = request.get_json(silent=True)
+    raw_id = (
+        payload.get("stream_id")
+        if isinstance(payload, dict)
+        else request.form.get("stream_id")
+    )
+    return raw_id if isinstance(raw_id, str) and raw_id else None
+
+
+def _toggle_stream_pause(*, paused: bool) -> tuple[Response, int]:
+    client_id = get_or_create_client_session_id()
+    sess = _ext()["stream_manager"].get_authorized_session(
+        client_id, _extract_stream_id()
+    )
+    if sess is None:
+        return jsonify(safe_error_payload("Stream session not found.", "NOT_FOUND")), 404
+    if paused:
+        sess.pause()
+    else:
+        sess.resume()
+    return jsonify({"ok": True, "status": sess.status}), 200
+
+
 @autonav_bp.route("/upload_navigation", methods=["GET", "POST"])
 def upload_navigation() -> Any:
     ext = _ext()
@@ -188,10 +219,7 @@ def upload_navigation() -> Any:
             msg = (
                 f"Too many upload requests. Please wait {int(retry_after) + 1}s and try again."
             )
-            if request.accept_mimetypes.best == "application/json":
-                return jsonify(safe_error_payload(msg, "RATE_LIMITED")), 429
-            flash(msg)
-            return render_template("upload_navigation.html"), 429
+            return _upload_error_response(msg, "RATE_LIMITED", 429)
 
         client_id = get_or_create_client_session_id()
         file_storage = request.files.get("video_file")
@@ -202,22 +230,14 @@ def upload_navigation() -> Any:
                 f"Uploaded file exceeds maximum allowed size of "
                 f"{app_config.max_upload_bytes // (1024 * 1024)} MB."
             )
-            if request.accept_mimetypes.best == "application/json":
-                return jsonify(safe_error_payload(msg, "PAYLOAD_TOO_LARGE")), 413
-            flash(msg)
-            return render_template("upload_navigation.html"), 413
+            return _upload_error_response(msg, "PAYLOAD_TOO_LARGE", 413)
         except (MediaValidationError, PathTraversalError) as exc:
-            if request.accept_mimetypes.best == "application/json":
-                return jsonify(safe_error_payload(str(exc), "INVALID_UPLOAD")), 400
-            flash(str(exc))
-            return render_template("upload_navigation.html"), 400
+            return _upload_error_response(str(exc), "INVALID_UPLOAD", 400)
         except Exception as exc:
             logger.exception("Unexpected upload processing error: %s", exc)
-            msg = "Unable to process the uploaded video file."
-            if request.accept_mimetypes.best == "application/json":
-                return jsonify(safe_error_payload(msg, "INVALID_UPLOAD")), 400
-            flash(msg)
-            return render_template("upload_navigation.html"), 400
+            return _upload_error_response(
+                "Unable to process the uploaded video file.", "INVALID_UPLOAD", 400
+            )
 
         if request.headers.get("X-Requested-With") == "XMLHttpRequest":
             return (
@@ -385,54 +405,21 @@ def start_stream() -> tuple[Response, int]:
 
 @autonav_bp.route("/stop_stream", methods=["POST"])
 def stop_stream() -> tuple[Response, int]:
-    payload = request.get_json(silent=True)
-    stream_id = (
-        payload.get("stream_id")
-        if isinstance(payload, dict)
-        else request.form.get("stream_id")
-    )
     client_id = get_or_create_client_session_id()
     stopped = _ext()["stream_manager"].stop_session(
-        client_id,
-        stream_id=stream_id if isinstance(stream_id, str) and stream_id else None,
+        client_id, stream_id=_extract_stream_id()
     )
     return jsonify({"ok": True, "stopped": stopped}), 200
 
 
 @autonav_bp.route("/pause_stream", methods=["POST"])
 def pause_stream() -> tuple[Response, int]:
-    payload = request.get_json(silent=True)
-    stream_id = (
-        payload.get("stream_id")
-        if isinstance(payload, dict)
-        else request.form.get("stream_id")
-    )
-    client_id = get_or_create_client_session_id()
-    sess = _ext()["stream_manager"].get_authorized_session(
-        client_id, stream_id if isinstance(stream_id, str) and stream_id else None
-    )
-    if sess is None:
-        return jsonify(safe_error_payload("Stream session not found.", "NOT_FOUND")), 404
-    sess.pause()
-    return jsonify({"ok": True, "status": sess.status}), 200
+    return _toggle_stream_pause(paused=True)
 
 
 @autonav_bp.route("/resume_stream", methods=["POST"])
 def resume_stream() -> tuple[Response, int]:
-    payload = request.get_json(silent=True)
-    stream_id = (
-        payload.get("stream_id")
-        if isinstance(payload, dict)
-        else request.form.get("stream_id")
-    )
-    client_id = get_or_create_client_session_id()
-    sess = _ext()["stream_manager"].get_authorized_session(
-        client_id, stream_id if isinstance(stream_id, str) and stream_id else None
-    )
-    if sess is None:
-        return jsonify(safe_error_payload("Stream session not found.", "NOT_FOUND")), 404
-    sess.resume()
-    return jsonify({"ok": True, "status": sess.status}), 200
+    return _toggle_stream_pause(paused=False)
 
 
 @autonav_bp.route("/api/session/<stream_id>/export")

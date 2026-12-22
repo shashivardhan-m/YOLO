@@ -12,8 +12,8 @@ from autonav.utils.logging_config import configure_logging
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run AutoNav AI Phase 4 evaluation.")
-    parser.add_argument("--video", type=Path, default=Path("input.mp4"))
-    parser.add_argument("--model", type=Path, default=Path("yolov8n.pt"))
+    parser.add_argument("--video", type=Path, default=Path("data/samples/input.mp4"))
+    parser.add_argument("--model", type=Path, default=Path("models/yolov8n.pt"))
     parser.add_argument("--reports-dir", type=Path, default=Path("reports"))
     parser.add_argument("--frames", type=int, default=45)
     parser.add_argument("--device", type=str, default="cpu")

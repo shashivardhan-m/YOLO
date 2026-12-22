@@ -14,7 +14,7 @@ def main() -> None:
         description="Fine-tune YOLOv8 on a local road-object dataset YAML."
     )
     parser.add_argument("--data", type=Path, required=True, help="Path to dataset data.yaml")
-    parser.add_argument("--model", type=str, default="yolov8n.pt", help="Base checkpoint")
+    parser.add_argument("--model", type=str, default="models/yolov8n.pt", help="Base checkpoint")
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--patience", type=int, default=10, help="Early stopping patience")
     parser.add_argument("--imgsz", type=int, default=640)

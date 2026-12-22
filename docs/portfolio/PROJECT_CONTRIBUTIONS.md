@@ -13,7 +13,7 @@ The following capabilities are verified directly in the repository source code, 
 
 ## Individual Contributions Requiring Confirmation (For Academic Submission)
 > *Note for the student author:* Before submitting your B.Tech thesis or MS applications, verify and record your exact personal contributions below:
-- [ ] **Problem Framing & Dataset Collection:** Confirm which sample videos (`input.mp4`, `inp.mp4`, `input_video.mp4`, `2.mp4`) were captured or curated by you vs. public clips.
-- [ ] **Original Prototype Authorship:** Confirm the initial design and implementation of `final.py` and `final - Copy.py` as your baseline capstone work.
+- [ ] **Problem Framing & Dataset Collection:** Confirm which sample clip (`data/samples/input.mp4`) was captured or curated by you vs. public clips.
+- [ ] **Original Prototype Authorship:** Confirm the initial design and implementation of the baseline capstone prototype (`final.py`).
 - [ ] **Engineering Review & Architectural Decisions:** Confirm your participation in specifying, reviewing, testing, and validating Phases 1–7 improvements, including threshold selection, safety invariants, and research evaluation criteria.
 - [ ] **External Dataset Runs (Optional):** If you later download BDD100K/KITTI/COCO locally and execute `scripts/run_experiments.py` or `scripts/train_yolo.py`, record the exact hardware and measured metrics separately.

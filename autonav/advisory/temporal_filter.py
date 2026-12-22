@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-from collections import deque
-
 from autonav.advisory.evaluator import AdvisoryAssessment, AdvisoryState
-
-_VULNERABLE_CLASSES = frozenset({"person", "bicycle", "motorcycle", "stop sign"})
 
 
 class TemporalAdvisoryFilter:
@@ -24,14 +20,11 @@ class TemporalAdvisoryFilter:
     ) -> None:
         self.window_size = max(1, window_size)
         self.clear_hold_frames = max(0, clear_hold_frames)
-        self._recent_states: deque[AdvisoryState] = deque(maxlen=self.window_size)
         self._last_hazard: AdvisoryAssessment | None = None
         self._empty_streak = 0
 
     def update(self, assessment: AdvisoryAssessment) -> AdvisoryAssessment:
         """Apply temporal consistency smoothing to an observational assessment."""
-        self._recent_states.append(assessment.state)
-
         if assessment.state in {
             AdvisoryState.CAMERA_UNAVAILABLE,
             AdvisoryState.INFERENCE_ERROR,
@@ -76,6 +69,5 @@ class TemporalAdvisoryFilter:
 
     def reset(self) -> None:
         """Reset filter memory between stream sessions."""
-        self._recent_states.clear()
         self._last_hazard = None
         self._empty_streak = 0

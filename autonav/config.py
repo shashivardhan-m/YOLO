@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import math
 import os
 import secrets
 from dataclasses import dataclass
@@ -72,12 +71,9 @@ def _parse_float(
 ) -> float:
     if value is None or not value.strip():
         return default
-    parsed = float(value)
-    if not math.isfinite(parsed):
-        raise ValueError(f"Expected finite float, got {parsed!r}")
     return validate_finite_float(
         "config_float",
-        parsed,
+        float(value),
         min_value=min_value,
         max_value=max_value,
         exclusive_min=exclusive_min,
@@ -319,7 +315,7 @@ class AppConfig:
             "host": os.getenv("AUTONAV_HOST", "127.0.0.1"),
             "port": _parse_int(os.getenv("AUTONAV_PORT"), 5000, min_value=1, max_value=65535),
             "log_level": os.getenv("AUTONAV_LOG_LEVEL", "INFO"),
-            "model_path": Path(os.getenv("AUTONAV_MODEL_PATH", "yolov8n.pt")),
+            "model_path": Path(os.getenv("AUTONAV_MODEL_PATH", "models/yolov8n.pt")),
             "model_variant": os.getenv("AUTONAV_MODEL_VARIANT", "yolov8n").strip() or "yolov8n",
             "expected_model_sha256": os.getenv("AUTONAV_MODEL_SHA256") or None,
             "allowed_classes": _parse_csv(

@@ -296,13 +296,14 @@ def _write_csv(path: Path, rows: Sequence[dict[str, Any]], fieldnames: Sequence[
 
 def execute_full_evaluation(
     *,
-    video_path: Path = Path("input.mp4"),
-    model_path: Path = Path("yolov8n.pt"),
+    video_path: Path = Path("data/samples/input.mp4"),
+    model_path: Path = Path("models/yolov8n.pt"),
     reports_dir: Path = Path("reports"),
     max_frames: int = 45,
     device: str = "cpu",
     depth_estimator: BaseDepthEstimator | None = None,
     segmenter: BaseRoadSegmenter | None = None,
+    models_dir: Path = Path("models"),
 ) -> dict[str, Any]:
     """Run all runnable Phase 4 experiments and write factual artifacts to reports/."""
     reports_dir.mkdir(parents=True, exist_ok=True)
@@ -404,9 +405,13 @@ def execute_full_evaluation(
         )
 
     # Check if additional YOLO sizes exist locally in models/
-    for variant_path in sorted(Path("models").glob("yolo*.pt")):
-        if variant_path.resolve() != model_path.resolve():
-            specs.append(
+    if models_dir.exists() and models_dir.is_dir():
+        for variant_path in sorted(models_dir.glob("yolo*.pt")):
+            if (
+                variant_path.resolve() != model_path.resolve()
+                and variant_path.name != model_path.name
+            ):
+                specs.append(
                 ExperimentSpec(
                     key=f"exp_f_{variant_path.stem}",
                     name=f"Exp F: Variant {variant_path.stem}",

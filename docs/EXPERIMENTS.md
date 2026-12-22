@@ -3,10 +3,10 @@
 ## Executed Local Experiments
 Run via:
 ```bash
-PYTHONPATH=. python scripts/run_experiments.py --video input.mp4 --frames 45 --device cpu --with-midas
+PYTHONPATH=. python scripts/run_experiments.py --video data/samples/input.mp4 --frames 45 --device cpu --with-midas
 ```
 
-- **Evaluation Clip:** `input.mp4` (`1280x720` @ `30.0 fps`, first 45 frames)
+- **Evaluation Clip:** `data/samples/input.mp4` (`1280x720` @ `30.0 fps`, first 45 frames)
 - **Hardware:** `macOS-27.2.1-arm64-arm-64bit-Mach-O`, `device=cpu`, Python `3.13.5`
 
 | Experiment | Total Detections | Motorcycles | Unique Tracks | Inf FPS | E2E FPS | Mean Inf (ms) | Flickers | Stability |

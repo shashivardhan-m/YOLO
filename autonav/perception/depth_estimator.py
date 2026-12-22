@@ -42,6 +42,59 @@ class BaseDepthEstimator(Protocol):
         ...
 
 
+def _unavailable_depth_result(
+    model_name: str, error: str, inference_time_ms: float = 0.0
+) -> DepthResult:
+    return DepthResult(
+        available=False,
+        relative_depth_map=None,
+        unit="relative",
+        inference_time_ms=round(inference_time_ms, 2),
+        model_name=model_name,
+        error=error,
+    )
+
+
+def _finalize_depth_prediction(
+    predicted: Any,
+    target_hw: tuple[int, int],
+    model_name: str,
+    start_ts: float,
+    *,
+    non_finite_error: str,
+) -> DepthResult:
+    import torch.nn.functional as F
+
+    interpolated = F.interpolate(
+        predicted.unsqueeze(1),
+        size=target_hw,
+        mode="bicubic",
+        align_corners=False,
+    ).squeeze()
+    depth_np = interpolated.cpu().numpy().astype(np.float32)
+    elapsed_ms = (time.perf_counter() - start_ts) * 1000.0
+
+    if not np.all(np.isfinite(depth_np)):
+        return _unavailable_depth_result(
+            model_name, non_finite_error, inference_time_ms=elapsed_ms
+        )
+
+    d_min = float(np.min(depth_np))
+    d_max = float(np.max(depth_np))
+    if d_max - d_min < 1e-6:
+        norm_depth = np.zeros_like(depth_np, dtype=np.float32)
+    else:
+        norm_depth = ((depth_np - d_min) / (d_max - d_min)).astype(np.float32)
+
+    return DepthResult(
+        available=True,
+        relative_depth_map=norm_depth,
+        unit="relative",
+        inference_time_ms=round(elapsed_ms, 2),
+        model_name=model_name,
+    )
+
+
 class DepthAnythingEstimator:
     """Pretrained Depth Anything V2 Small monocular relative depth estimator."""
 
@@ -114,78 +167,37 @@ class DepthAnythingEstimator:
         """Estimate normalized relative inverse-depth map (0=far, 1=close)."""
         t0 = time.perf_counter()
         if not self.is_loaded:
-            return DepthResult(
-                available=False,
-                relative_depth_map=None,
-                unit="relative",
-                inference_time_ms=0.0,
-                model_name=self.model_id,
-                error=self._load_error or "Depth model is not loaded.",
+            return _unavailable_depth_result(
+                self.model_id, self._load_error or "Depth model is not loaded."
             )
 
         if frame is None or frame.size == 0 or frame.ndim != 3:
-            return DepthResult(
-                available=False,
-                relative_depth_map=None,
-                unit="relative",
-                inference_time_ms=0.0,
-                model_name=self.model_id,
-                error="Invalid frame for depth estimation.",
+            return _unavailable_depth_result(
+                self.model_id, "Invalid frame for depth estimation."
             )
 
         try:
             import torch
-            import torch.nn.functional as F
 
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             inputs = self._processor(images=rgb, return_tensors="pt")
             inputs = {k: v.to(self.device) for k, v in inputs.items()}
             with torch.no_grad():
                 outputs = self._model(**inputs)
-                predicted = outputs.predicted_depth
-                interpolated = F.interpolate(
-                    predicted.unsqueeze(1),
-                    size=frame.shape[:2],
-                    mode="bicubic",
-                    align_corners=False,
-                ).squeeze()
-                depth_np = interpolated.cpu().numpy().astype(np.float32)
-
-            if not np.all(np.isfinite(depth_np)):
-                return DepthResult(
-                    available=False,
-                    relative_depth_map=None,
-                    unit="relative",
-                    inference_time_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-                    model_name=self.model_id,
-                    error="Depth map contained NaN or infinite values.",
+                return _finalize_depth_prediction(
+                    outputs.predicted_depth,
+                    frame.shape[:2],
+                    self.model_id,
+                    t0,
+                    non_finite_error="Depth map contained NaN or infinite values.",
                 )
-
-            d_min = float(np.min(depth_np))
-            d_max = float(np.max(depth_np))
-            if d_max - d_min < 1e-6:
-                norm_depth = np.zeros_like(depth_np, dtype=np.float32)
-            else:
-                norm_depth = ((depth_np - d_min) / (d_max - d_min)).astype(np.float32)
-
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            return DepthResult(
-                available=True,
-                relative_depth_map=norm_depth,
-                unit="relative",
-                inference_time_ms=round(elapsed_ms, 2),
-                model_name=self.model_id,
-            )
         except Exception as exc:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             logger.warning("Depth estimation failed: %s", exc)
-            return DepthResult(
-                available=False,
-                relative_depth_map=None,
-                unit="relative",
-                inference_time_ms=round(elapsed_ms, 2),
-                model_name=self.model_id,
-                error=f"Depth estimation failed: {exc}",
+            return _unavailable_depth_result(
+                self.model_id,
+                f"Depth estimation failed: {exc}",
+                inference_time_ms=elapsed_ms,
             )
 
 
@@ -230,71 +242,32 @@ class MiDaSDepthEstimator:
         """Estimate normalized relative inverse-depth map (0=far, 1=close)."""
         t0 = time.perf_counter()
         if not self.is_loaded:
-            return DepthResult(
-                available=False,
-                relative_depth_map=None,
-                unit="relative",
-                inference_time_ms=0.0,
-                model_name=self.model_id,
-                error=self._load_error or "MiDaS model is not loaded.",
+            return _unavailable_depth_result(
+                self.model_id, self._load_error or "MiDaS model is not loaded."
             )
         if frame is None or frame.size == 0 or frame.ndim != 3:
-            return DepthResult(
-                available=False,
-                relative_depth_map=None,
-                unit="relative",
-                inference_time_ms=0.0,
-                model_name=self.model_id,
-                error="Invalid frame for MiDaS depth estimation.",
+            return _unavailable_depth_result(
+                self.model_id, "Invalid frame for MiDaS depth estimation."
             )
         try:
             import torch
-            import torch.nn.functional as F
 
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             input_batch = self._transform(rgb).to(self.device)
             with torch.no_grad():
                 prediction = self._model(input_batch)
-                prediction = F.interpolate(
-                    prediction.unsqueeze(1),
-                    size=frame.shape[:2],
-                    mode="bicubic",
-                    align_corners=False,
-                ).squeeze()
-                depth_np = prediction.cpu().numpy().astype(np.float32)
-
-            if not np.all(np.isfinite(depth_np)):
-                return DepthResult(
-                    available=False,
-                    relative_depth_map=None,
-                    unit="relative",
-                    inference_time_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-                    model_name=self.model_id,
-                    error="MiDaS depth map contained non-finite values.",
+                return _finalize_depth_prediction(
+                    prediction,
+                    frame.shape[:2],
+                    self.model_id,
+                    t0,
+                    non_finite_error="MiDaS depth map contained non-finite values.",
                 )
-
-            d_min = float(np.min(depth_np))
-            d_max = float(np.max(depth_np))
-            norm_depth = (
-                np.zeros_like(depth_np, dtype=np.float32)
-                if d_max - d_min < 1e-6
-                else ((depth_np - d_min) / (d_max - d_min)).astype(np.float32)
-            )
-            return DepthResult(
-                available=True,
-                relative_depth_map=norm_depth,
-                unit="relative",
-                inference_time_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-                model_name=self.model_id,
-            )
         except Exception as exc:
-            return DepthResult(
-                available=False,
-                relative_depth_map=None,
-                unit="relative",
-                inference_time_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-                model_name=self.model_id,
-                error=f"MiDaS inference failed: {exc}",
+            return _unavailable_depth_result(
+                self.model_id,
+                f"MiDaS inference failed: {exc}",
+                inference_time_ms=(time.perf_counter() - t0) * 1000.0,
             )
 
 

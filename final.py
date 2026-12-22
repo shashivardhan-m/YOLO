@@ -1,4 +1,4 @@
-"""Primary entry point for AutoNav AI (Phase 1)."""
+"""Primary Flask application entry point for AutoNav AI."""
 
 from __future__ import annotations
 

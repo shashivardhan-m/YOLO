@@ -12,5 +12,5 @@
 - **Scene-Level Splitting (`scene_level_split`):** Splits strictly on `scene_id` / `videoName` so frames from the same driving sequence never appear across `train`, `val`, and `test` partitions.
 
 ## Local Workspace Media Inventory
-- Root sample clips (`2.mp4`, `drive.mp4`, `inp.mp4`, `input.mp4`, `input_video.mp4`): Unlabeled `.mp4` road videos used for runtime validation and latency/stability benchmarking. Note: `drive.mp4` and `input.mp4` are identical 7,394,245-byte files (preserved untouched).
+- `data/samples/input.mp4` (`7,394,245` bytes, `1280x720 @ 30 fps`): Unlabeled road clip used for runtime validation, integration tests, and latency/stability benchmarking. (Previously duplicated `drive.mp4` and unreferenced root clips were removed during repository cleanup.)
 - External ground-truth datasets (COCO val2017, KITTI, BDD100K) are **not** bundled in this repository due to size and dataset license restrictions.

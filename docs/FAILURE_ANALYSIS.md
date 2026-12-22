@@ -2,7 +2,7 @@
 
 Detailed measured CSV output is stored in `reports/robustness_results.csv` and `reports/failure_analysis.md`.
 
-## Summary of Measured Robustness Findings (15 frames of `input.mp4`)
+## Summary of Measured Robustness Findings (15 frames of `data/samples/input.mp4`)
 - **Clean Original Frames (`real_video_frame`):** `4` detections, retention `1.00`, mean confidence `0.4599`.
 - **Synthetic Night / Low-Light (`0.32x` brightness):** `0` detections (`0.00` retention) — highlights single-frame visual detector vulnerability to severe under-exposure.
 - **Synthetic Fog / Haze (`alpha=0.55` white veil):** `0` detections (`0.00` retention) — low-contrast haze suppresses YOLOv8n confidence below `0.35`.

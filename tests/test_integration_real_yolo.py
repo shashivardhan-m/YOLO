@@ -12,14 +12,14 @@ from autonav.config import DEFAULT_ALLOWED_CLASSES, AppConfig
 from autonav.detector import ClassConfigurationError, ObjectDetector
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-MODEL_PATH = PROJECT_ROOT / "yolov8n.pt"
-SAMPLE_VIDEO = PROJECT_ROOT / "input.mp4"
+MODEL_PATH = PROJECT_ROOT / "models" / "yolov8n.pt"
+SAMPLE_VIDEO = PROJECT_ROOT / "data" / "samples" / "input.mp4"
 
 
 @pytest.mark.integration
 def test_real_yolov8n_loads_and_validates_coco_classes() -> None:
     if not MODEL_PATH.exists():
-        pytest.skip("yolov8n.pt not found in project root.")
+        pytest.skip("models/yolov8n.pt not found.")
 
     detector = ObjectDetector(
         model_path=MODEL_PATH,
@@ -40,7 +40,7 @@ def test_real_yolov8n_loads_and_validates_coco_classes() -> None:
 @pytest.mark.integration
 def test_real_yolov8n_rejects_motorbike_mismatch() -> None:
     if not MODEL_PATH.exists():
-        pytest.skip("yolov8n.pt not found in project root.")
+        pytest.skip("models/yolov8n.pt not found.")
 
     bad_detector = ObjectDetector(
         model_path=MODEL_PATH,
@@ -54,7 +54,7 @@ def test_real_yolov8n_rejects_motorbike_mismatch() -> None:
 @pytest.mark.integration
 def test_real_yolov8n_inference_on_sample_video_frames() -> None:
     if not MODEL_PATH.exists() or not SAMPLE_VIDEO.exists():
-        pytest.skip("yolov8n.pt or input.mp4 missing in project root.")
+        pytest.skip("models/yolov8n.pt or data/samples/input.mp4 missing.")
 
     cfg = AppConfig.from_env(
         overrides={
@@ -113,7 +113,7 @@ def test_real_yolov8n_inference_on_sample_video_frames() -> None:
 @pytest.mark.integration
 def test_real_midas_depth_estimator_on_sample_frame() -> None:
     if not SAMPLE_VIDEO.exists():
-        pytest.skip("input.mp4 missing.")
+        pytest.skip("data/samples/input.mp4 missing.")
 
     from autonav.perception.depth_estimator import MiDaSDepthEstimator, aggregate_object_depth
 

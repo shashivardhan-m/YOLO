@@ -26,7 +26,7 @@ COPY templates/ ./templates/
 COPY static/ ./static/
 COPY scripts/ ./scripts/
 COPY final.py ./
-COPY yolov8n.pt ./
+COPY models/yolov8n.pt ./models/
 
 RUN mkdir -p /app/uploads /app/models /app/reports/figures && \
     addgroup --system autonav && \

@@ -1,7 +1,7 @@
 # Model Card — AutoNav AI Perception Models
 
 ## Primary Baseline Model: Ultralytics YOLOv8n
-- **File:** `yolov8n.pt` (6,534,387 bytes)
+- **File:** `models/yolov8n.pt` (6,534,387 bytes)
 - **SHA-256:** `31e20dde3def09e2cf938c7be6fe23d9150bbbe503982af13345706515f2ef95`
 - **Architecture:** YOLOv8 nano (C2f backbone + SPPF + decoupled anchor-free Detect head), pretrained on MS COCO (80 classes).
 - **Configured Road Classes:** `person` (0), `bicycle` (1), `car` (2), `motorcycle` (3), `bus` (5), `train` (6), `truck` (7), `traffic light` (9), `stop sign` (11).
@@ -20,4 +20,4 @@
 - **Out-of-Scope:** Real-world vehicle control, ADAS safety-critical actuation, braking, or steering decisions.
 
 ## Third-Party Attribution & Licenses
-- Ultralytics YOLOv8 (`AGPL-3.0`), PyTorch (`BSD-3-Clause`), OpenCV (`Apache-2.0`), Flask/Werkzeug (`BSD-3-Clause`), MiDaS (`MIT`), SegFormer (`NVIDIA Source Code / Apache-2.0`), Colorlib legacy CSS (`static/css/style1.css`, `CC BY 3.0`).
+- Ultralytics YOLOv8 (`AGPL-3.0`), PyTorch (`BSD-3-Clause`), OpenCV (`Apache-2.0`), Flask/Werkzeug (`BSD-3-Clause`), MiDaS (`MIT`), SegFormer (`NVIDIA Source Code / Apache-2.0`).

@@ -3,7 +3,7 @@
 > **Responsible-Use & Simulation Notice:** AutoNav AI is an academic, simulation-only computer vision perception and observational hazard-assessment platform. It does **not** issue steering, braking, or acceleration commands and must **never** be used for real-world vehicle actuation or safety-critical driving control.
 
 ## Project Overview
-AutoNav AI transforms a single-file B.Tech YOLOv8n obstacle-detection prototype into a modular, security-hardened, concurrency-safe road perception research system built with **Python**, **Ultralytics YOLOv8**, **OpenCV**, **PyTorch**, **ONNX Runtime**, and **Flask**.
+AutoNav AI transforms an early single-file YOLOv8n obstacle-detection prototype into a modular, security-hardened, concurrency-safe road perception research system built with **Python**, **Ultralytics YOLOv8**, **OpenCV**, **PyTorch**, **ONNX Runtime**, and **Flask**.
 
 ### Problem Statement & Research Motivation
 Early academic YOLO demos commonly suffer from critical engineering and safety flaws: class mismatches (`motorbike` vs. COCO `motorcycle`), unsafe movement commands (`"ROAD CLEAR - MOVE FORWARD"` on zero detections), signal-priority bugs (traffic lights masking pedestrians), shared global stream state across users, unbounded queues, and path-traversal/upload vulnerabilities. Beyond fixing those baseline failures, this project investigates:
@@ -12,9 +12,34 @@ Early academic YOLO demos commonly suffer from critical engineering and safety f
 ### Key Contributions
 - **Hardened Real-Time Inference & Streaming:** Per-session `StreamSessionManager` with atomic capacity reservations, per-owner startup locks, single-owner `VideoCapture` lifecycle, bounded queues, and synchronized MJPEG + SSE (`/events_stream`) delivery.
 - **Safety-First Observational Advisory:** Replaces vehicle actuation commands with `AdvisoryState` (`POTENTIAL_HAZARD`, `OBJECT_DETECTED`, `MULTIPLE_OBJECTS_DETECTED`, `NO_RELEVANT_DETECTION`, `INSUFFICIENT_INFORMATION`, `CAMERA_UNAVAILABLE`, `INFERENCE_ERROR`), uncertainty scoring, and temporal hysteresis filtering.
-- **Modular Phase 3 Computer Vision Pipeline:** Multi-variant YOLO + ONNX Runtime + FP16 support, SHA-256 checkpoint verification, ByteTrack (Kalman + 2-stage Hungarian IoU), SegFormer Cityscapes road-overlap analysis, `MiDaS_small` / Depth Anything V2 relative depth estimation, and `TrafficSignalClassifier` (`RED`/`YELLOW`/`GREEN`/`UNKNOWN`).
+- **Modular Perception Pipeline:** Multi-variant YOLO + ONNX Runtime + FP16 support, SHA-256 checkpoint verification, ByteTrack (Kalman + 2-stage Hungarian IoU), optional SegFormer Cityscapes road-overlap analysis, optional `MiDaS_small` / Depth Anything V2 relative depth estimation, and `TrafficSignalClassifier` (`RED`/`YELLOW`/`GREEN`/`UNKNOWN`).
 - **7-View Dark Research Dashboard:** Overview, Live Detection (Start/Pause/Resume/Stop + overlays + export), Video Analysis (drag-and-drop + progress bar), Model Comparison, Research Analytics, Settings, and System Health.
-- **Reproducible Evaluation & DevOps:** Detection/tracking/advisory/performance metrics, COCO/KITTI/BDD100K parsers with scene-level splitting and dHash duplicate detection, GitHub Actions CI, Docker/Compose, and 67 automated tests at **90%** coverage.
+- **Reproducible Evaluation & DevOps:** Detection/tracking/advisory/performance metrics, COCO/KITTI/BDD100K parsers with scene-level splitting and dHash duplicate detection, GitHub Actions CI, Docker/Compose, and automated `pytest` coverage.
+
+---
+
+## Repository Structure
+
+```text
+.
+├── final.py                  # Canonical Flask application entry point
+├── autonav/                  # Modular application package
+│   ├── api/                  # Blueprint routes, schemas, HTTP error handlers
+│   ├── perception/           # YOLO/ONNX detector, ByteTrack, segmentation, depth, signals
+│   ├── advisory/             # Observational advisory, risk cues, uncertainty, temporal filter
+│   ├── streaming/            # Per-session producer/consumer MJPEG & SSE streaming
+│   ├── evaluation/           # Metrics, COCO/KITTI/BDD100K dataset tools, benchmarks, plots
+│   ├── services/             # ModelManager, UploadManager, session/CSRF/rate limiting
+│   └── utils/                # Logging, path/numeric validators, latency & telemetry
+├── configs/default.yaml      # Default YAML configuration preset
+├── data/samples/input.mp4    # Sample road-scene clip for validation & benchmarking
+├── models/yolov8n.pt         # Baseline YOLOv8n weights
+├── scripts/                  # CLI benchmark & YOLO fine-tuning runners
+├── templates/ & static/      # 7-page dark dashboard templates & CSS
+├── reports/                  # Generated CSV/JSON benchmark outputs & figures
+├── tests/                    # Unit, regression, security, API, performance, and integration tests
+└── docs/                     # Architecture, API, methodology, experiments, and portfolio docs
+```
 
 ---
 
@@ -43,7 +68,7 @@ Flask App Factory (autonav/app.py + api/routes.py + CSRF/RateLimiter/Headers)
 
 ## Technology Stack
 - **Backend & Web:** Python 3.11+, Flask 3.1, Werkzeug 3.1, Jinja2, Server-Sent Events (SSE), MJPEG
-- **Computer Vision & ML:** Ultralytics YOLOv8, PyTorch, TorchVision, OpenCV, ONNX Runtime, SciPy, timm, Transformers
+- **Computer Vision & ML:** Ultralytics YOLOv8, PyTorch, OpenCV, ONNX Runtime, SciPy, timm (and optional Transformers for SegFormer / Depth Anything V2)
 - **Evaluation & Visualization:** NumPy, Matplotlib, psutil
 - **Quality & DevOps:** Pytest, pytest-cov, Ruff, Mypy, pre-commit, GitHub Actions, Docker
 
@@ -61,9 +86,9 @@ cp .env.example .env
 ```
 
 ### Model & Dataset Setup
-- **Baseline weights:** `yolov8n.pt` (SHA-256 `31e20dde3def09e2cf938c7be6fe23d9150bbbe503982af13345706515f2ef95`) is verified in the project root. Additional local `.pt`/`.onnx` models can be placed in `models/`.
-- **Sample media:** Local unlabeled `.mp4` clips (`input.mp4`, `inp.mp4`, `input_video.mp4`, `2.mp4`, `drive.mp4`) are preserved in the root; `drive.mp4` and `input.mp4` are identical files.
-- **External datasets:** COCO, KITTI, and BDD100K are supported via `autonav/evaluation/datasets.py` (`load_coco_subset`, `load_kitti_labels`, `load_bdd100k_labels`) when downloaded locally by the user. See [docs/DATASET.md](file:///Users/shashivardhanreddymallepally/Downloads/AutoNav%20AI%20Real-Time%20Obstacle%20Detection%20for%20Autonomous%20Vehicles%20Using%20YOLO/docs/DATASET.md).
+- **Baseline weights:** `models/yolov8n.pt` (SHA-256 `31e20dde3def09e2cf938c7be6fe23d9150bbbe503982af13345706515f2ef95`) is stored in `models/`. Additional local `.pt`/`.onnx` models placed in `models/` are discovered automatically.
+- **Sample media:** Unlabeled road clip `data/samples/input.mp4` is bundled for runtime validation and local benchmarking.
+- **External datasets:** COCO, KITTI, and BDD100K are supported via `autonav/evaluation/datasets.py` (`load_coco_subset`, `load_kitti_labels`, `load_bdd100k_labels`) when downloaded locally. See [Dataset Guide](docs/DATASET.md).
 
 ---
 
@@ -75,17 +100,17 @@ export AUTONAV_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex
 python final.py
 
 # Run lightweight CI tests (mocked)
-pytest -m "not integration" --cov=autonav --cov-report=term-missing
+python -m pytest -m "not integration" --cov=autonav --cov-report=term-missing
 
-# Run all tests including real YOLOv8n + MiDaS integration tests
-pytest --cov=autonav --cov-report=term-missing
+# Run all tests including real YOLOv8n integration tests
+python -m pytest --cov=autonav --cov-report=term-missing
 
 # Lint & type check
 ruff check autonav final.py scripts tests
 mypy autonav scripts
 
-# Run reproducible Phase 4 experiments
-PYTHONPATH=. python scripts/run_experiments.py --video input.mp4 --frames 45 --device cpu --with-midas
+# Run reproducible evaluation benchmarks
+PYTHONPATH=. python scripts/run_experiments.py --video data/samples/input.mp4 --frames 45 --device cpu --with-midas
 ```
 
 ---
@@ -104,9 +129,9 @@ PYTHONPATH=. python scripts/run_experiments.py --video input.mp4 --frames 45 --d
 ---
 
 ## Documentation Index
-- [Architecture](file:///Users/shashivardhanreddymallepally/Downloads/AutoNav%20AI%20Real-Time%20Obstacle%20Detection%20for%20Autonomous%20Vehicles%20Using%20YOLO/docs/ARCHITECTURE.md) | [API Reference](file:///Users/shashivardhanreddymallepally/Downloads/AutoNav%20AI%20Real-Time%20Obstacle%20Detection%20for%20Autonomous%20Vehicles%20Using%20YOLO/docs/API_REFERENCE.md) | [Model Card](file:///Users/shashivardhanreddymallepally/Downloads/AutoNav%20AI%20Real-Time%20Obstacle%20Detection%20for%20Autonomous%20Vehicles%20Using%20YOLO/docs/MODEL_CARD.md) | [Dataset Guide](file:///Users/shashivardhanreddymallepally/Downloads/AutoNav%20AI%20Real-Time%20Obstacle%20Detection%20for%20Autonomous%20Vehicles%20Using%20YOLO/docs/DATASET.md)
-- [Methodology](file:///Users/shashivardhanreddymallepally/Downloads/AutoNav%20AI%20Real-Time%20Obstacle%20Detection%20for%20Autonomous%20Vehicles%20Using%20YOLO/docs/METHODOLOGY.md) | [Experiments](file:///Users/shashivardhanreddymallepally/Downloads/AutoNav%20AI%20Real-Time%20Obstacle%20Detection%20for%20Autonomous%20Vehicles%20Using%20YOLO/docs/EXPERIMENTS.md) | [Failure Analysis](file:///Users/shashivardhanreddymallepally/Downloads/AutoNav%20AI%20Real-Time%20Obstacle%20Detection%20for%20Autonomous%20Vehicles%20Using%20YOLO/docs/FAILURE_ANALYSIS.md) | [Limitations](file:///Users/shashivardhanreddymallepally/Downloads/AutoNav%20AI%20Real-Time%20Obstacle%20Detection%20for%20Autonomous%20Vehicles%20Using%20YOLO/docs/LIMITATIONS.md)
-- [Deployment Guide](file:///Users/shashivardhanreddymallepally/Downloads/AutoNav%20AI%20Real-Time%20Obstacle Detection for Autonomous Vehicles Using YOLO/docs/DEPLOYMENT.md) | [Research Report](file:///Users/shashivardhanreddymallepally/Downloads/AutoNav%20AI%20Real-Time Obstacle Detection for Autonomous Vehicles Using YOLO/RESEARCH_REPORT.md) | [Final Project Report](file:///Users/shashivardhanreddymallepally/Downloads/AutoNav%20AI%20Real-Time%20Obstacle%20Detection%20for%20Autonomous%20Vehicles%20Using%20YOLO/FINAL_PROJECT_REPORT.md)
+- [Architecture](docs/ARCHITECTURE.md) | [API Reference](docs/API_REFERENCE.md) | [Model Card](docs/MODEL_CARD.md) | [Dataset Guide](docs/DATASET.md)
+- [Methodology](docs/METHODOLOGY.md) | [Experiments](docs/EXPERIMENTS.md) | [Failure Analysis](docs/FAILURE_ANALYSIS.md) | [Limitations](docs/LIMITATIONS.md)
+- [Deployment Guide](docs/DEPLOYMENT.md) | [Contributing](docs/CONTRIBUTING.md) | [Research Report](docs/RESEARCH_REPORT.md) | [Project Report](docs/PROJECT_REPORT.md)
 
 ## References
 1. Redmon, J., Divvala, S., Girshick, R., & Farhadi, A. (2016). You Only Look Once: Unified, Real-Time Object Detection. *CVPR*.
