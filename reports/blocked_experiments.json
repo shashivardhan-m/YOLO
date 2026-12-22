@@ -1,10 +1,10 @@
 {
   "blocked_items": [
     {
-      "item": "BDD100K / KITTI / COCO val2017 mAP50, mAP50-95, IDF1, MOTA, HOTA",
-      "status": "BLOCKED",
-      "reason": "External ground-truth annotated datasets are not present in local workspace.",
-      "how_to_run": "Download COCO/KITTI/BDD100K locally and pass via autonav.evaluation.datasets loaders."
+      "item": "COCO and MOT17 subset diagnostics",
+      "status": "PARTIAL",
+      "reason": "See labeled_subset.json. Full benchmark splits and hazard labels remain outstanding.",
+      "how_to_run": "See the labeled evaluation command in README.md"
     },
     {
       "item": "Experiment D (Cityscapes SegFormer pretrained weights)",

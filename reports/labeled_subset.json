@@ -1,0 +1,47 @@
+{
+  "scope": "Subset diagnostics only. Hazard decisions and road safety are untested.",
+  "model_sha256": "31e20dde3def09e2cf938c7be6fe23d9150bbbe503982af13345706515f2ef95",
+  "device": "cpu",
+  "imgsz": 640,
+  "versions": {
+    "pycocotools": "2.0.11",
+    "trackeval": "1.3.0",
+    "ultralytics": "8.4.250",
+    "torch": "2.16.0+cpu"
+  },
+  "detection": {
+    "dataset": "COCO val2017, ascending image ID",
+    "images": 128,
+    "labels_sha256": "e8c7f7908f1d7278341fae127d0da654f102f11bd7b21d8aeefa635b8c810b6f",
+    "input_digest": "e187f1006a187dc9e61501ea1f110e2059ee3e7ddf423705df99a1c84714d07c",
+    "confidence": 0.001,
+    "nms_iou": 0.7,
+    "AP": 0.534564717694965,
+    "AP50": 0.6710629367971488,
+    "AR100": 0.6431372269705603,
+    "class_AP": {
+      "person": 0.5299462707021456,
+      "bicycle": 0.36931366034657104,
+      "car": 0.3561215730151417,
+      "motorcycle": 0.6781518151815181,
+      "bus": 0.9168316831683169,
+      "train": 0.5049504950495048,
+      "truck": 0.18056667368864546,
+      "traffic light": 0.3752002881028415,
+      "stop sign": 0.9
+    }
+  },
+  "tracking": {
+    "sequence": "MOT17-05-FRCNN",
+    "first_frame": 1,
+    "frames": 120,
+    "labels_sha256": "6da4933977d50fdba00811e33501a491d12c192ee577e800059e29779744b462",
+    "input_digest": "431830f83c8ee0d25bdf7d01871c3ef6c4d6ca246659793f25f19baabc3fb24b",
+    "confidence": 0.15,
+    "pedestrian_boxes": 979,
+    "MOTA": 0.3299284984678243,
+    "ID_switches": 12,
+    "IDF1": 0.5269761606022585,
+    "HOTA": 0.42073288312803486
+  }
+}

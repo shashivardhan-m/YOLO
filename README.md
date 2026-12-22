@@ -124,7 +124,45 @@ PYTHONPATH=. python scripts/run_experiments.py --video data/samples/input.mp4 --
 | Exp C: YOLOv8n + ByteTrack + Signal + Temporal Filter | 4 | 1 | 35.04 | 34.47 | 28.54 | 1 | 0.9773 |
 | Exp E: + `MiDaS_small` Monocular Depth & Uncertainty | 4 | 1 | 34.84 | 3.17 | 28.70 | 1 | 0.9773 |
 
-*Ground-truth detection mAP and tracking IDF1/MOTA/HOTA are marked as **Blocked** locally because external annotated datasets (BDD100K/KITTI/COCO val2017) are not bundled in the repository (`reports/blocked_experiments.json`).*
+These timings cover warmed processing of preloaded frames. They exclude decoding,
+the network and the browser. The tracking and filtering run had the same flicker
+count as the corrected detector on this clip.
+
+## Labeled evaluation
+
+[Subset results and input hashes](reports/labeled_subset.json) use the first 128
+[COCO val2017](https://cocodataset.org/) images by ascending image ID and frames
+1–120 of the [MOT17](https://motchallenge.net/data/MOT17/) training sequence
+`MOT17-05-FRCNN`. Use local copies of those datasets. No external images or
+annotations are included.
+
+| Diagnostic | Measured result |
+|---|---|
+| Nine-class detection | AP50–95 0.535, AP50 0.671, AR100 0.643 |
+| Tracking on 979 annotated pedestrian boxes | IDF1 0.527, MOTA 0.330, HOTA 0.421, 12 ID switches |
+
+Truck AP was 0.181. Report the per-class results alongside the mean. These
+figures are for the selected images and sequence only.
+
+```bash
+python -m pip install -r requirements-eval.txt
+PYTHONPATH=. python scripts/evaluate_labeled.py \
+  --coco "$COCO/annotations/instances_val2017.json" --val "$COCO/val2017" \
+  --mot "$MOT17/train/MOT17-05-FRCNN" --output reports/labeled_subset.json
+```
+
+* COCOeval uses the nine configured classes with confidence 0.001 and NMS IoU 0.7.
+  AP averages IoU thresholds from 0.50 through 0.95. Categories without positive
+  annotations have null AP. Rare classes can dominate this small sample.
+* The tracking run uses YOLO person boxes at confidence 0.15 and the local
+  ByteTracker defaults. It uses the sequence images, not public detector outputs.
+  MOT coordinates are converted to zero-based pixels. One-to-one matches with
+  distractors at IoU ≥ 0.5 are ignored. TrackEval scores marked pedestrians.
+* Both runs are small diagnostics. They cannot establish general road performance.
+  For hazard evaluation, freeze independent clips by scene and have reviewers
+  label hazard intervals and visibility before viewing system predictions.
+  Report false alerts per minute, missed events and unknown-time fraction separately.
+
 
 ---
 
